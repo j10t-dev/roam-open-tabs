@@ -11,21 +11,19 @@ type Field = HTMLTextAreaElement | HTMLInputElement;
 /** Fields a person typed in since the page opened, each with the element the page sees in its place. */
 export type TypedFields = ReadonlyMap<Field, Node>;
 
-/** The fields inside `area` that a person typed in. */
-export function useTypedFields(area: RefObject<HTMLElement | null>): RefObject<TypedFields> {
+/** The fields on the page that a person typed in while this was mounted. */
+export function useTypedFields(): RefObject<TypedFields> {
 	const typed = useRef(new Map<Field, Node>());
 	useEffect(() => {
-		const element = area.current;
-		if (element === null) return;
 		const note = (event: Event): void => {
 			const [field] = event.composedPath();
 			if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return;
 			for (const old of typed.current.keys()) if (!old.isConnected) typed.current.delete(old);
 			if (event.target instanceof Node) typed.current.set(field, event.target);
 		};
-		element.addEventListener("input", note);
-		return () => element.removeEventListener("input", note);
-	}, [area]);
+		document.addEventListener("input", note);
+		return () => document.removeEventListener("input", note);
+	}, []);
 	return typed;
 }
 

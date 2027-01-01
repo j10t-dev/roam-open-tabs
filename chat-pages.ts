@@ -1,21 +1,36 @@
 // The pages that show a session's chat, on its worker: an agent's question goes to all of them, and their answers are
 // gathered. Nothing is stored.
 
-import { arr, type FacetHost, int, method, obj, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
+import {
+	arr,
+	type FacetHost,
+	int,
+	method,
+	nullable,
+	obj,
+	type PiRoamPrincipal,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
 import { admitBySessionAccess, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
-import { Ask, ChatPage, OpenChats, PageAnswer, PageTab, TabId } from "./contract.ts";
+import { Ask, Chat, ChatPage, PageAnswer, PageTab, TabId } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
 /** How long a page may take, asleep on a phone for one, before the agent is told that it didn't answer. */
 const WAIT_MS = 3000;
 
-/** Asks every page showing the chat what it has open, and to close the tabs in `close`. */
+/**
+ * Asks every page showing the chat what it has open, and to close the tabs in `close`. With none, they close once one
+ * does, and the answer has what was open when one `last` did.
+ */
 export const ChatPages = openTabsPlugin.local("chat-pages", {
 	version: 1,
 	params: {},
 	members: {
 		asks: arr(Ask),
-		ask: method(obj({ close: arr(TabId) }), obj({ pages: arr(arr(PageTab)), silent: int(), notLoaded: int() })),
+		ask: method(
+			obj({ close: arr(TabId) }),
+			obj({ pages: arr(arr(PageTab)), silent: int(), notLoaded: int(), last: nullable(arr(PageTab)) }),
+		),
 		answer: method(PageAnswer),
 	},
 });
@@ -38,26 +53,32 @@ export function serveChatPages(host: FacetHost<PiRoamPrincipal>): void {
 				for (const { settle } of waiting.values()) settle();
 			},
 		);
+		const answersOf = (close: string[], expected: number): Promise<PageTab[][]> => {
+			const ask = ++last;
+			const pages: PageTab[][] = [];
+			return new Promise((resolve) => {
+				const settle = () => {
+					clearTimeout(timer);
+					waiting.delete(ask);
+					if (!ended) asks.set(asks.value.filter((each) => each.ask !== ask));
+					resolve(pages);
+				};
+				const timer = setTimeout(settle, WAIT_MS);
+				waiting.set(ask, { expected, pages, settle });
+				asks.set([...asks.value, { ask, close }]);
+			});
+		};
 		return {
 			asks: self.derive([asks], ([now]) => now),
 			ask: async ({ close }, ctx) => {
-				const open = (await ctx.get(OpenChats, { session })).pages.value;
+				const chat = withTicks(await ctx.get(Chat, { session }), "agent");
 				const expected = held.value.length;
-				const notLoaded = Math.max(0, open - expected);
-				if (expected === 0) return { pages: [], silent: 0, notLoaded };
-				const ask = ++last;
-				const pages: PageTab[][] = [];
-				return new Promise((resolve) => {
-					const settle = () => {
-						clearTimeout(timer);
-						waiting.delete(ask);
-						if (!ended) asks.set(asks.value.filter((each) => each.ask !== ask));
-						resolve({ pages, silent: expected - pages.length, notLoaded });
-					};
-					const timer = setTimeout(settle, WAIT_MS);
-					waiting.set(ask, { expected, pages, settle });
-					asks.set([...asks.value, { ask, close }]);
-				});
+				const notLoaded = Math.max(0, (chat?.pages.value ?? 0) - expected);
+				const pages = expected === 0 ? [] : await answersOf(close, expected);
+				if (pages.length > 0) return { pages, silent: Math.max(0, expected - pages.length), notLoaded, last: null };
+				// A page that is there but asleep, a locked phone's, is as good as none.
+				if (close.length > 0) await chat?.closeLater(close, ctx);
+				return { pages: [], silent: 0, notLoaded, last: chat?.last.value ?? null };
 			},
 			answer: async ({ ask, tabs }) => {
 				const asked = waiting.get(ask);

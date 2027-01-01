@@ -12,7 +12,7 @@ describe("listing what is open", () => {
 		const laptop = [BRACKET, NOTES];
 		const phone = [{ ...BRACKET, inFront: true }];
 
-		assert.deepEqual(listResult({ pages: [laptop, phone], silent: 0, notLoaded: 0 }), {
+		assert.deepEqual(listResult({ pages: [laptop, phone], silent: 0, notLoaded: 0, last: null }), {
 			tabs: [
 				{ id: "bracket", name: "Bracket", inFront: true },
 				{ id: "notes", name: "Notes", inFront: true, stays: "The person opened it themselves." },
@@ -20,11 +20,11 @@ describe("listing what is open", () => {
 		});
 	});
 
-	it("GIVEN no page shows the chat WHEN it is listed THEN the agent is told so", () => {
-		const { tabs, note } = listResult({ pages: [], silent: 0, notLoaded: 0 });
-
-		assert.deepEqual(tabs, []);
-		assert.match(note ?? "", /^No page shows this chat now/);
+	it("GIVEN no page shows the chat, nor did since Roam started WHEN it is listed THEN the agent is told that what is open isn't known", () => {
+		assert.deepEqual(listResult({ pages: [], silent: 0, notLoaded: 0, last: null }), {
+			tabs: [],
+			note: "No page shows this chat now, and what is open beside it isn't known. You can close tabs by their ids: they go as soon as the person is back.",
+		});
 	});
 });
 
@@ -38,6 +38,7 @@ describe("closing tabs", () => {
 				pages: [[BRACKET, NOTES, draft, plate]],
 				silent: 0,
 				notLoaded: 0,
+				last: null,
 			}),
 			{
 				closed: [{ id: "bracket", name: "Bracket" }],
@@ -58,7 +59,7 @@ describe("closing tabs", () => {
 	it("GIVEN a tab the person opened on their phone WHEN it is closed on the laptop THEN it counts as kept, and says both", () => {
 		const phone = { ...BRACKET, stays: "opened-by-person" as const };
 
-		assert.deepEqual(closeResult(["bracket"], { pages: [[BRACKET], [phone]], silent: 0, notLoaded: 0 }), {
+		assert.deepEqual(closeResult(["bracket"], { pages: [[BRACKET], [phone]], silent: 0, notLoaded: 0, last: null }), {
 			closed: [],
 			kept: [
 				{
@@ -71,28 +72,29 @@ describe("closing tabs", () => {
 		});
 	});
 
-	it("GIVEN no page shows the chat WHEN tabs are closed THEN nothing is claimed to be closed", () => {
-		const { closed, kept, note } = closeResult(["bracket"], { pages: [], silent: 0, notLoaded: 0 });
-
-		assert.deepEqual(
-			{ closed, kept },
-			{ closed: [], kept: [{ id: "bracket", why: "No page shows this chat now." }] },
-		);
-		assert.match(note ?? "", /^No page shows this chat now/);
+	it("GIVEN no page shows the chat WHEN tabs are closed THEN they close later, and nothing is claimed to be closed", () => {
+		assert.deepEqual(closeResult(["bracket"], { pages: [], silent: 0, notLoaded: 0, last: null }), {
+			closed: [],
+			closesLater: [{ id: "bracket" }],
+			kept: [],
+			stillOpen: [],
+			note: "No page shows this chat now. What is in closesLater goes as soon as the person is back.",
+		});
 	});
 
-	it("GIVEN a page is open without the plugin's half WHEN tabs are closed THEN the agent is told to have it reloaded, not that nobody is there", () => {
-		assert.deepEqual(closeResult(["bracket"], { pages: [], silent: 0, notLoaded: 1 }), {
+	it("GIVEN a page is open without the plugin's half WHEN tabs are closed THEN the agent is told to have it reloaded, and they close then", () => {
+		assert.deepEqual(closeResult(["bracket"], { pages: [], silent: 0, notLoaded: 1, last: null }), {
 			closed: [],
-			kept: [{ id: "bracket", why: "The page that shows this chat has to be reloaded first." }],
+			closesLater: [{ id: "bracket" }],
+			kept: [],
 			stillOpen: [],
-			note: "1 page shows this chat but can't list or close its tabs yet. Ask the person to reload the page.",
+			note: "1 page shows this chat but can't list or close its tabs yet. Ask the person to reload the page. What is in closesLater goes then.",
 		});
 	});
 
 	it("GIVEN a page that doesn't answer WHEN another does THEN the agent is told one didn't", () => {
 		assert.match(
-			closeResult(["bracket"], { pages: [[BRACKET]], silent: 1, notLoaded: 0 }).note ?? "",
+			closeResult(["bracket"], { pages: [[BRACKET]], silent: 1, notLoaded: 0, last: null }).note ?? "",
 			/didn't answer/,
 		);
 	});

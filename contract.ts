@@ -6,6 +6,7 @@ import {
 	bool,
 	int,
 	method,
+	nullable,
 	obj,
 	oneOf,
 	opt,
@@ -62,11 +63,23 @@ export const ChatPage = openTabsPlugin.remote(
 	{ linger: false },
 );
 
-/** How many pages have the session's chat open, as Roam's own server knows it, with this plugin's half or without. */
-export const OpenChats = openTabsPlugin.remote("open-chats", {
+/** A session's chat on the server, which knows who has it open and remembers what the agent can't do while nobody has. */
+export const Chat = openTabsPlugin.remote("chat", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: { pages: int({ min: 0 }) },
+	state: {
+		/** How many pages show the chat, with this plugin's half or without. */
+		pages: int({ min: 0 }),
+		/** What was open beside it when a page last showed it; `null` when none did since Roam started. */
+		last: nullable(arr(PageTab)),
+		/** What the next page that shows it closes, as if it were asked then. */
+		closing: arr(TabId),
+	},
+	methods: { tell: method(arr(PageTab)), closeLater: method(arr(TabId)), closedNow: method() },
+	ticks: {
+		agent: { gives: ["pages", "last", "closeLater"] },
+		page: { gives: ["closing", "tell", "closedNow"] },
+	},
 });

@@ -51,7 +51,7 @@ const LIST_TOOL = defineTool({
 	description:
 		"Lists the tabs open beside this chat on every page that shows it now, never the chat itself: each one's id, its " +
 		"name, whether the person can see it now (`inFront`), and why it would stay if you closed it (`stays`). `note` " +
-		"says when no page shows the chat, or one didn't answer.",
+		"says when no page shows the chat, and the list is what was open when one last did.",
 	parameters: obj({}),
 	structuredOutputSchema: ListResult,
 	replay: "safe",
@@ -66,7 +66,7 @@ const CLOSE_TOOL = defineTool({
 		"Closes tabs beside this chat. Only the tab goes: what it showed stays, and can be opened again. A tab the person " +
 		`opened themselves or is writing in stays open. \`tabs\` are ids from ${LIST}; for a thing you opened, the id you ` +
 		"opened it with. Answers which were `closed`, which weren't and `why` (`kept`, also those not open), and what is " +
-		"`stillOpen`. With no page showing the chat nothing closes, now or later.",
+		"`stillOpen`. While no page shows the chat they are in `closesLater`: they go as soon as the person is back.",
 	parameters: obj({ tabs: arr(TabId, { min: 1, max: 100 }) }),
 	structuredOutputSchema: CloseResult,
 	scope: "main",

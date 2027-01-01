@@ -174,29 +174,57 @@ describe("what stays", () => {
 		await page.evaluate(`document.querySelector("#form").value = ""`);
 		assert.deepEqual(await chat.next(), { closed: [{ id: "Form", name: "Form" }], kept: [], stillOpen: [] });
 	});
-
-	it("GIVEN the person went on to another chat WHEN the agent closes its tab THEN it is told that nothing was closed, and the tab is there later", async () => {
-		const other = await roam.chat([]);
-		const chat = await roam.chat([opens("Bracket"), closes("Bracket")]);
-		await chat.show();
-		await chat.next();
-		await page.wait(`${tabs("Bracket")}.length === 1`);
-		await page.click(`[data-row-session="${other.session}"], a[href*="${other.session}"]`);
-		await page.wait(`!location.pathname.includes("${chat.session}")`);
-
-		assert.deepEqual(await chat.next(), {
-			closed: [],
-			kept: [{ id: "Bracket", why: "No page shows this chat now." }],
-			stillOpen: [],
-			note: "No page shows this chat now. What was open beside it is there again when the person comes back.",
-		});
-
-		await chat.show();
-		await page.wait(`${tabs("Bracket")}.length === 1`);
-	});
 });
 
 describe("a page that comes later", () => {
+	it("GIVEN the person wrote and went on to another chat WHEN the agent lists and closes THEN it sees what was open, and it closes once they are back", async () => {
+		const other = await roam.chat([]);
+		const chat = await roam.chat([opens("Old", "New"), lists, closes("Old"), lists]);
+		await chat.show();
+		await chat.next();
+		await page.wait(`${tabs("New")}.length === 1`);
+		await page.click(`a[href*="${other.session}"]`);
+		await page.wait(`!location.pathname.includes("${chat.session}")`);
+
+		assert.deepEqual(await chat.next(), {
+			tabs: [
+				{ id: "Old", name: "Old", inFront: false },
+				{ id: "New", name: "New", inFront: false },
+			],
+			note: "No page shows this chat now. This was open when one last did; what you close goes as soon as the person is back.",
+		});
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			closesLater: [{ id: "Old", name: "Old" }],
+			kept: [],
+			stillOpen: [{ id: "New", name: "New" }],
+			note: "No page shows this chat now. What is in closesLater goes as soon as the person is back.",
+		});
+
+		await page.back();
+		await page.wait(`location.pathname.includes("${chat.session}") && ${tabs("Old")}.length === 0`);
+		assert.deepEqual(await chat.next(), { tabs: [{ id: "New", name: "New", inFront: true }] });
+	});
+
+	it("GIVEN a tab is to close once the person is back WHEN they opened it themselves THEN it stays", async () => {
+		const chat = await roam.chat([opens("Notes"), closes("Notes"), lists]);
+		await page.open("about:blank");
+		await chat.next();
+		await chat.show();
+		await page.settled(CARD_OPENS);
+		await page.click(CARD_OPENS);
+		await page.settled(chat.view("Notes"));
+		await page.open("about:blank");
+
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			closesLater: [],
+			kept: [{ id: "Notes", name: "Notes", why: "The person opened it themselves." }],
+			stillOpen: [{ id: "Notes", name: "Notes" }],
+			note: "No page shows this chat now.",
+		});
+	});
+
 	it("GIVEN a page that shows the chat without this plugin's half WHEN the agent asks THEN it is told to have the page reloaded", async () => {
 		const chat = await roam.chat([lists]);
 		await page.open("about:blank");
@@ -212,6 +240,31 @@ describe("a page that comes later", () => {
 			tabs: [],
 			note: "1 page shows this chat but can't list or close its tabs yet. Ask the person to reload the page.",
 		});
+	});
+
+	it("GIVEN another tab dragged over the chat WHEN the agent lists and closes THEN it still can", async () => {
+		const chat = await roam.chat([opens("Bracket", "Plate"), lists, closes("Bracket")]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("Plate"));
+		const { x, y, width, height } = await page.box("[data-pane-tab=transcript]");
+		for (const name of ["Bracket", "Plate"])
+			await page.drag(`[data-pane-tab="thing:${chat.id(name)}"]`, x + width - 4, y + height / 2);
+		await pressTab("Plate");
+		await page.wait(`document.querySelector("[data-composer-field]") === null`);
+
+		assert.deepEqual(await chat.next(), {
+			tabs: [
+				{ id: "Plate", name: "Plate", inFront: true },
+				{ id: "Bracket", name: "Bracket", inFront: false },
+			],
+		});
+		assert.deepEqual(await chat.next(), {
+			closed: [{ id: "Bracket", name: "Bracket" }],
+			kept: [],
+			stillOpen: [{ id: "Plate", name: "Plate" }],
+		});
+		await page.wait(`${tabs("Bracket")}.length === 0`);
 	});
 
 	it("GIVEN the agent asked while no page showed the chat WHEN the person opens it and the agent asks again THEN it gets their tabs", async () => {
