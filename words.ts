@@ -26,7 +26,7 @@ export const Answer = obj({
 const WHY: Record<Stays, string> = {
 	"opened-by-person": "The person opened it themselves.",
 	"being-written-in": "The person is writing in it.",
-	"not-open": "It isn't open.",
+	"not-open": "It isn't open, as far as is known. A device that still has it closes it.",
 };
 
 export function answerOf(outcome: Outcome): Static<typeof Answer> {
@@ -47,25 +47,35 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 	if (arrangement.front === null) return ["Nothing is open beside this chat."];
 	const { front } = arrangement;
 	const tab = quoted(arrangement, front);
-	const behind = pages.find(({ phone, visible }) => !phone && !visible.includes(front));
 	const said: string[] = [];
 	if (notLoaded > 0) said.push("A page with this chat has to be reloaded before it follows. Ask them to reload it.");
-	if (pages.some(({ visible }) => visible.includes(front)))
-		said.push(`${tab} is in front on the page they have open now.`);
-	if (behind?.front === "elsewhere") {
-		said.push(`${tab} only shows on the page where it was opened.`);
-	} else if (behind?.front === "waits") {
-		const where = behind.writingIn === null ? "another tab" : quoted(arrangement, behind.writingIn);
-		said.push(`${tab} comes to the front once they have finished writing in ${where}.`);
-	} else if (behind !== undefined) {
-		const why = behind.writingIn === null ? "" : `: they are writing in ${quoted(arrangement, behind.writingIn)}`;
-		said.push(`${tab} is open but not in front${why}. It is one press away, in the row of tabs beside the chat.`);
-	}
-	const onPhone = pages.find(({ phone, visible }) => phone && !visible.includes(front));
-	if (onPhone !== undefined) {
-		const [other] = onPhone.visible;
-		const shows = other === undefined ? "the chat stays" : `${quoted(arrangement, other)} is`;
-		said.push(`On the phone they have open ${shows} in front: ${tab} is one tap away, in the row above it.`);
+	const showing = pages.filter(({ visible }) => visible.includes(front)).map((page) => whereIs(page, pages));
+	if (showing.length > 0) said.push(`${tab} is in front ${[...new Set(showing)].join(" and ")}.`);
+	for (const page of pages.filter(({ visible }) => !visible.includes(front))) {
+		const where = whereIs(page, pages);
+		const there = capital(where);
+		if (page.phone) {
+			const [other] = page.visible;
+			const shows = other === undefined ? "the chat stays" : `${quoted(arrangement, other)} is`;
+			said.push(`${there} ${shows} in front: ${tab} is one tap away, in the row above it.`);
+			continue;
+		}
+		const subject = pages.length === 1 ? tab : `${there} ${tab}`;
+		const writing = page.writingIn === null ? undefined : quoted(arrangement, page.writingIn);
+		switch (page.front) {
+			case "elsewhere":
+				said.push(`${subject} doesn't show: it only does where it was opened.`);
+				break;
+			case "waits":
+				said.push(`${subject} comes to the front once they have finished writing in ${writing ?? "another tab"}.`);
+				break;
+			case "open": {
+				const why = writing === undefined ? "" : `: they are writing in ${writing}`;
+				said.push(
+					`${subject} is open but not in front${why}. It is one press away, in the row of tabs beside the chat.`,
+				);
+			}
+		}
 	}
 	if (silent > 0) said.push(`A page with this chat is asleep: ${tab} will be in front there when it wakes.`);
 	if (pages.length + silent + notLoaded === 0) {
@@ -74,6 +84,24 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 		);
 	}
 	return said;
+}
+
+/** Which of `pages` is meant, in words for the person: by what it is when there are several. */
+function whereIs(page: PageView, pages: readonly PageView[]): string {
+	const isPhone = ({ phone, touch }: PageView): boolean => phone && touch;
+	if (pages.length === 1) {
+		if (isPhone(page)) return "on the phone they have open";
+		return page.phone ? "in the small window they have open" : "on the page they have open now";
+	}
+	if (isPhone(page)) return "on the phone";
+	const widths = [...new Set(pages.filter((each) => !isPhone(each)).map(({ width }) => width))];
+	if (pages.filter((each) => !isPhone(each)).length === 1) return "on the computer";
+	if (widths.length === 2) return page.width === Math.max(...widths) ? "in the big window" : "in the small window";
+	return `in the window ${page.width} pixels wide`;
+}
+
+function capital(words: string): string {
+	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function whatClosed({ arrangement, pages, closed, kept }: Outcome): readonly string[] {

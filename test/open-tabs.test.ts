@@ -185,7 +185,7 @@ describe("while the chat is open", () => {
 			const answer = await next(chat);
 			assert.match(
 				answer.say,
-				/^"Plate" is in front on the page they have open now\. On the phone .* "Plate" is one tap away/,
+				/^"Plate" is in front on the computer\. On the phone the chat stays in front: "Plate" is one tap away/,
 			);
 			await phone.wait(`${tabs("Plate")}.length === 1 && ${tabs("Guide")}.length === 1`);
 

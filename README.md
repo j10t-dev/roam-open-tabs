@@ -17,6 +17,7 @@ Needs Pi Roam 1.12 or a newer 1.x. Each chat keeps its tabs from then on. The ag
 Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` reaches only the pages that are open at that moment. This plugin keeps them on the server, one arrangement per chat: which tabs, in which order they were opened, and which is in front.
 
 - **Pages follow it.** A page that has the chat open changes at once. Any other does when it next opens the chat.
+- **No tab goes by itself.** A device closes a tab only when somebody closed it, in the chat or on another device. What a device brings that nobody closed is added. A view whose plugin is being updated keeps its tab.
 - **What a person does counts.** A tab they open, close or put in front by hand is kept the same way.
 - **What a person opened no agent closes,** nor a tab they are writing in. Nothing comes in front of one they are writing in either, and the cursor stays where it is. While they only read, an agent may put something in front.
 - **On a phone the chat stays in front.** The tabs are one tap away, in the row above it.
@@ -28,7 +29,7 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - How wide the chat is, splits, and an order made by dragging stay each browser's own. Roam has no way for a plugin to read or set them.
 - On a device that didn't have a tab yet, the one in front stands last in the row.
 - A terminal or the browser an agent opens while nobody is there isn't kept: Roam tells only open pages of those. An open file is kept, but shows only on the device where it was opened.
-- The first page that shows a chat after the install brings its tabs along, and nobody knows who opened them: the agent may close them. Another device's older tabs then make way for the arrangement. Closing a tab loses nothing, what it showed is still there.
+- What a device had open before it first shows a chat with this plugin is added to the chat's tabs. Nobody knows who opened it, so the agent may close it. Closing a tab loses nothing, what it showed is still there.
 - A tab brought to the front is drawn anew: a 3D view forgets the angle it was turned to, and Terminals goes back to the newest one.
 - One chat has one arrangement: with several people in it, each moves the others' tabs too.
 - A page can't look inside an HTML widget. Text typed there counts only while the cursor is in it.

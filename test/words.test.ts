@@ -7,15 +7,33 @@ import { answerOf, type Outcome } from "../words.ts";
 const GUIDE = { id: "guide", name: "Guide", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
 const NOBODY: Outcome = {
-	arrangement: { revision: 2, tabs: [NOTES, GUIDE], front: "guide", joined: true },
+	arrangement: { revision: 2, tabs: [NOTES, GUIDE], front: "guide", closed: [] },
 	pages: [],
 	silent: 0,
 	notLoaded: 0,
 	closed: [],
 	kept: [],
 };
-const COMPUTER: PageView = { revision: 2, phone: false, visible: ["guide"], writingIn: null, front: "open", kept: [] };
-const PHONE: PageView = { revision: 2, phone: true, visible: [], writingIn: null, front: "open", kept: [] };
+const COMPUTER: PageView = {
+	revision: 2,
+	phone: false,
+	touch: false,
+	width: 2560,
+	visible: ["guide"],
+	writingIn: null,
+	front: "open",
+	kept: [],
+};
+const PHONE: PageView = {
+	revision: 2,
+	phone: true,
+	touch: true,
+	width: 390,
+	visible: [],
+	writingIn: null,
+	front: "open",
+	kept: [],
+};
 const say = (outcome: Partial<Outcome>): string => answerOf({ ...NOBODY, ...outcome }).say;
 
 describe("where the front tab is", () => {
@@ -55,12 +73,39 @@ describe("where the front tab is", () => {
 	it("GIVEN a file another device opened WHEN told THEN it is not promised here", () => {
 		assert.equal(
 			say({ pages: [{ ...COMPUTER, visible: [], front: "elsewhere" }] }),
-			'"Guide" only shows on the page where it was opened.',
+			`"Guide" doesn't show: it only does where it was opened.`,
 		);
 	});
 
-	it("GIVEN a computer and a phone WHEN told THEN both are", () => {
-		assert.match(say({ pages: [COMPUTER, PHONE] }), /in front on the page they have open now\. On the phone/);
+	it("GIVEN a computer and a phone WHEN told THEN it is said which is which", () => {
+		assert.equal(
+			say({ pages: [COMPUTER, PHONE] }),
+			'"Guide" is in front on the computer. On the phone the chat stays in front: "Guide" is one tap away, in the row above it.',
+		);
+	});
+
+	it("GIVEN a big and a small window WHEN it is in front in one only THEN it is said which is which", () => {
+		const small: PageView = { ...COMPUTER, width: 800, visible: ["notes"], writingIn: "notes" };
+		assert.equal(
+			say({ pages: [small, COMPUTER] }),
+			'"Guide" is in front in the big window. In the small window "Guide" is open but not in front: they are writing in "Notes". It is one press away, in the row of tabs beside the chat.',
+		);
+	});
+
+	it("GIVEN a window as narrow as a phone WHEN told THEN it isn't called a phone", () => {
+		const narrow: PageView = { ...PHONE, touch: false, width: 411 };
+		assert.match(
+			say({ pages: [COMPUTER, narrow] }),
+			/in front in the big window\. In the small window the chat stays in front:/,
+		);
+		assert.match(say({ pages: [narrow] }), /^In the small window they have open the chat stays in front:/);
+	});
+
+	it("GIVEN two windows that both show it WHEN told THEN it is said once", () => {
+		assert.equal(
+			say({ pages: [COMPUTER, { ...COMPUTER, width: 800 }] }),
+			'"Guide" is in front in the big window and in the small window.',
+		);
 	});
 
 	it("GIVEN the person is writing in another tab WHEN told THEN it is said to be behind, and why", () => {
@@ -100,7 +145,7 @@ describe("where the front tab is", () => {
 
 	it("GIVEN nothing is open WHEN told THEN that is said", () => {
 		assert.equal(
-			say({ arrangement: { revision: 3, tabs: [], front: null, joined: true } }),
+			say({ arrangement: { revision: 3, tabs: [], front: null, closed: [] } }),
 			"Nothing is open beside this chat.",
 		);
 	});

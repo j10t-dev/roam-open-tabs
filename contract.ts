@@ -36,7 +36,11 @@ export type Stays = Static<typeof Stays>;
 /** What a page shows beside the chat once it followed the arrangement up to `revision`. */
 export const PageView = obj({
 	revision: int(),
+	/** Whether the page shows one view at a time, as on a phone: then the chat stays in front. */
 	phone: bool(),
+	/** Whether it is worked with a finger: a phone, not a narrow window. */
+	touch: bool(),
+	width: int(),
 	/** The tabs the person can see there now. */
 	visible: arr(TabId),
 	/** The tab with the cursor in it, or with something typed and not sent. */

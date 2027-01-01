@@ -6,7 +6,7 @@ import type { PageView } from "../contract.ts";
 import { Follower, type Here, type Page } from "../follower.ts";
 
 const tab = (id: string, by: "agent" | "person" = "agent") => ({ id, name: id, by });
-const SHOWN: Arrangement = { revision: 3, tabs: [tab("guide"), tab("plate")], front: "plate", joined: true };
+const SHOWN: Arrangement = { revision: 3, tabs: [tab("guide"), tab("plate")], front: "plate", closed: [] };
 
 /** A page of tabs: the last one opened is the one in front, as on Roam's while the person is at the chat. */
 class TestPage implements Page {
@@ -15,6 +15,8 @@ class TestPage implements Page {
 	at: string | undefined;
 	writtenIn: string | undefined;
 	opensOnlyHere: string[] = [];
+	/** Views whose plugin isn't there now. */
+	away: string[] = [];
 	lastSeen: number | undefined = undefined;
 	isCutOff = false;
 	isTold = true;
@@ -23,7 +25,8 @@ class TestPage implements Page {
 	told: PageView[] = [];
 	#follower = new Follower(this);
 
-	canOpen = (id: string): boolean => !this.opensOnlyHere.includes(id);
+	canOpen = (id: string): boolean => !this.opensOnlyHere.includes(id) && !this.away.includes(id);
+	canDraw = (id: string): boolean => !this.away.includes(id);
 	open = (id: string, { focus }: { focus: boolean }): void => {
 		if (!this.canOpen(id)) return;
 		const isOpen = this.tabs.some((each) => each.id === id);
@@ -67,9 +70,11 @@ class TestPage implements Page {
 	}
 	#here(): Here {
 		return {
-			tabs: [...this.tabs],
+			tabs: this.tabs.filter(({ id }) => !this.away.includes(id)),
 			at: this.at,
 			phone: false,
+			touch: false,
+			width: 1280,
 			visible: this.front === undefined ? [] : [this.front],
 			isWrittenIn: (id) => this.writtenIn === id,
 		};
@@ -85,7 +90,7 @@ beforeEach(() => {
 
 describe("a page's first look at a chat", () => {
 	it("GIVEN an agent arranged it before any page came WHEN the page has tabs from before THEN they join, behind the agent's", async () => {
-		page.server = { ...SHOWN, joined: false };
+		page.server = SHOWN;
 		page.tabs = [{ id: "old", name: "old", unseen: false }];
 		page.front = "old";
 
@@ -98,13 +103,35 @@ describe("a page's first look at a chat", () => {
 		assert.deepEqual({ server: page.server.front, here: page.front }, { server: "plate", here: "plate" });
 	});
 
-	it("GIVEN the chat was joined WHEN another device has older tabs THEN they make way", async () => {
-		page.server = SHOWN;
-		page.tabs = [{ id: "old", name: "old", unseen: false }];
+	it("GIVEN tabs this device had from before WHEN somebody has closed one of them since THEN only that one goes", async () => {
+		page.server = { ...SHOWN, closed: ["old"] };
+		page.tabs = ["old", "side:list"].map((id) => ({ id, name: id, unseen: false }));
+
+		await page.settle();
+
+		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["guide", "plate", "side:list"]);
+		assert.deepEqual(page.server.tabs.at(-1), tab("side:list"));
+	});
+
+	it("GIVEN a page left at a tab WHEN an agent has closed that since THEN it is gone", async () => {
+		page.server = { ...SHOWN, closed: ["old"] };
+		page.lastSeen = 2;
+		page.press("old");
 
 		await page.settle();
 
 		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["guide", "plate"]);
+	});
+
+	it("GIVEN a link to a tab that was closed before WHEN the person follows it THEN it is open again, and theirs", async () => {
+		page.server = { ...SHOWN, closed: ["old"] };
+		page.lastSeen = 3;
+		page.press("old");
+
+		await page.settle();
+
+		assert.deepEqual(page.server.tabs.at(-1), tab("old", "person"));
+		assert.equal(page.front, "old");
 	});
 
 	it("GIVEN a link to a tab that is open WHEN nothing changed since the last visit THEN the person stays at it", async () => {
@@ -148,6 +175,23 @@ describe("a page that follows", () => {
 		page.server = changed(page.server, { close: ["guide"] });
 		await page.settle();
 		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["notes", "plate"]);
+	});
+
+	it("GIVEN a plugin's own view WHEN that plugin is away for a while THEN its tab isn't taken for closed", async () => {
+		page.press("side:list");
+		await page.settle();
+		page.away = ["side:list"];
+		await page.settle();
+		page.server = changed(page.server, { close: ["guide"] });
+		await page.settle();
+		page.away = [];
+		await page.settle();
+
+		assert.deepEqual(
+			page.server.tabs.find(({ id }) => id === "side:list"),
+			tab("side:list", "person"),
+		);
+		assert.ok(page.tabs.some(({ id }) => id === "side:list"));
 	});
 
 	it("GIVEN a file that only opens here WHEN it becomes the front one THEN it isn't closed to bring it forward", async () => {

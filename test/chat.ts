@@ -1,5 +1,7 @@
 // A real Roam with a page on it, for the cases of a file: chats whose scripted agent opens, lists and closes tabs.
 
+import { cpSync } from "node:fs";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	type Ctx,
@@ -59,6 +61,8 @@ export type Roam = {
 	readonly page: OpenedPage;
 	/** A chat whose agent takes `steps`, with a document for each name in them, and the tools on unless told otherwise. */
 	chat(steps: readonly Step[], options?: { readonly toolsOn?: boolean; readonly alone?: boolean }): Promise<Chat>;
+	/** Installs the plugin while Roam runs and pages are open, and switches the tools on in `chat`. */
+	install(chat: Chat): Promise<void>;
 	/** Stops Roam and starts it again on what it stored; answers how to open one of its paths on the page then. */
 	restart(): Promise<(path: string) => Promise<void>>;
 	close(): Promise<void>;
@@ -78,11 +82,11 @@ export type Chat = {
 	id(name: string): string;
 };
 
-/** `ownServer` says why no other file's case may share it. */
-export async function openRoam(ownServer?: string): Promise<Roam> {
+/** `ownServer` says why no other file's case may share it; `without`, that the plugin comes later (`install`). */
+export async function openRoam(ownServer?: string, { without = false } = {}): Promise<Roam> {
 	const page = await openPage(
 		{
-			plugins: [ROOT, TEST_MODEL_PROVIDER],
+			plugins: without ? [TEST_MODEL_PROVIDER] : [ROOT, TEST_MODEL_PROVIDER],
 			leaveOut: ["onboarding"],
 			as: owner,
 			viewport: DESKTOP,
@@ -93,6 +97,18 @@ export async function openRoam(ownServer?: string): Promise<Roam> {
 	let restarted: TestServer | undefined;
 	return {
 		page,
+		async install({ session }) {
+			cpSync(ROOT, join(page.server.userRoot, "open-tabs"), {
+				recursive: true,
+				filter: (source) => !["node_modules", ".git", "test"].includes(basename(source)),
+			});
+			await page.server.apply(context);
+			await page.server.host.root(async (ctx) => {
+				const by = { kind: "person", person: page.as.person } as const;
+				const tools = { workspace: session, name: "Open tabs", input: { disabled: [] }, by };
+				await makeThing(await ctx.get(Things, {}), OpenTabsToolsKind, tools, ctx);
+			}, context);
+		},
 		async restart() {
 			const { browser } = page;
 			const token = await browser.evaluate<string>(`localStorage.getItem(${JSON.stringify(SIGN_IN_STORAGE)})`);

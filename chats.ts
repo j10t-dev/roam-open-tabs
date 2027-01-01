@@ -3,20 +3,26 @@
 
 import {
 	allow,
+	arr,
+	bool,
 	type Ctx,
 	constant,
 	contribute,
 	deny,
 	eq,
+	evolveTable,
 	type FacetHost,
+	int,
 	json,
 	map,
 	method,
+	nullable,
 	obj,
 	type PiRoamPrincipal,
 	queries,
 	query,
 	SessionId,
+	type Static,
 	str,
 	until,
 	withAbortSignal,
@@ -24,24 +30,46 @@ import {
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
-import { Arrangement, Change, changed, UNKNOWN } from "./arrangement.ts";
+import { Arrangement, Change, changed, Tab, TabId, UNKNOWN } from "./arrangement.ts";
 import { Chat, ChatPage, PageView, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
 const WAIT_MS = 3000;
 
-const Arrangements = openTabsPlugin.table("chats", {
+/** Version 1 knew only whether any page had been there, not what was closed. */
+const ArrangementV1 = obj({
+	revision: int({ min: 0 }),
+	tabs: arr(Tab),
+	front: nullable(TabId),
+	joined: bool(),
+});
+
+export const ArrangementsV1 = openTabsPlugin.table("chats", {
 	version: 1,
-	columns: { session: SessionId, arrangement: json(Arrangement, { version: 1 }) },
+	columns: { session: SessionId, arrangement: json(ArrangementV1, { version: 1 }) },
 	key: ["session"],
 });
+
+const Arrangements = evolveTable(ArrangementsV1, (table) =>
+	table.json(
+		"arrangement",
+		json(Arrangement, {
+			version: 2,
+			migrate: (stored) => {
+				// Cast: version 1 stored it, checked against its schema.
+				const { joined: _, ...kept } = stored as Static<typeof ArrangementV1>;
+				return { ...kept, closed: [] };
+			},
+		}),
+	),
+);
 
 const Row = obj({ session: SessionId, arrangement: Arrangement });
 const OfChat = obj({ session: SessionId });
 
 /** The stored arrangements. It asks nobody who they are: `Chat` and `ChatPage` admit whoever changes one. */
-const ArrangementStore = openTabsPlugin.local("store", {
+export const ArrangementStore = openTabsPlugin.local("store", {
 	version: 1,
 	params: {},
 	members: {
@@ -58,8 +86,8 @@ const ShownViews = openTabsPlugin.local("shown-views", {
 	members: { byPage: map(PageView), show: method(obj({ page: str(), view: PageView })) },
 });
 
-/** Serves each chat's arrangement to its agent (`Chat`) and its pages (`ChatPage`) on `host`. */
-export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
+/** Serves `ArrangementStore` on `host`. */
+export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(ArrangementStore, (_params, self) => {
 		const table = self.table(Arrangements);
 		const update = (
@@ -90,6 +118,11 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 				}, ctx),
 		};
 	});
+}
+
+/** Serves each chat's arrangement to its agent (`Chat`) and its pages (`ChatPage`) on `host`. */
+export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
+	serveStore(host);
 
 	host.serve(ShownViews, (_params, self) => {
 		const byPage = self.writable<Readonly<Record<string, PageView>>>({});
@@ -132,7 +165,10 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 						if (tab === undefined) return [{ id, why: "not-open" }];
 						return tab.by === "person" ? [{ id, why: "opened-by-person" }] : [];
 					});
-					const close = (change.close ?? []).filter((id) => !kept.some((each) => each.id === id));
+					// One that isn't open is closed all the same: a device that hasn't been here may have it.
+					const close = (change.close ?? []).filter(
+						(id) => !kept.some((each) => each.id === id && each.why === "opened-by-person"),
+					);
 					const isLook = change.open === undefined && close.length === 0 && typeof change.front !== "string";
 					const { before, after } = isLook
 						? { before: now, after: now }

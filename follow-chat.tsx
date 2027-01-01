@@ -27,7 +27,7 @@ import { type ChatTabs, tabsOverChat, tellChatTabs, useToldTabs } from "./chat-t
 import { ChatPage } from "./contract.ts";
 import { Follower, type Here, type Page } from "./follower.ts";
 import { openTabsPlugin } from "./plugin.ts";
-import { openerOf } from "./tab-opener.ts";
+import { isDrawn, openerOf } from "./tab-opener.ts";
 
 const READ = ["arrangement", "isTold"] as const;
 
@@ -77,6 +77,7 @@ function Following({ session, side, parts }: FollowingProps) {
 		const tabs = (): ChatTabs | undefined => latest.current.told ?? tabsOver(session);
 		return new Follower({
 			canOpen: (id) => openerOf(id, latest.current.parts) !== undefined,
+			canDraw: (id) => isDrawn(id, latest.current.parts),
 			open: (id, options) => openerOf(id, latest.current.parts)?.(latest.current.side, options),
 			close: (ids) => tabs()?.close(ids.map(paneOf)),
 			change: async (change) => {
@@ -126,6 +127,8 @@ function hereOf(session: SessionId, tabs: ChatTabs, phone: boolean, typed: Typed
 		tabs: tabs.tabs.map(({ pane, title, unseen }) => ({ id: idOf(pane), name: title, unseen })),
 		at: tabs.at === undefined ? undefined : idOf(tabs.at),
 		phone,
+		touch: window.matchMedia("(pointer: coarse)").matches,
+		width: window.innerWidth,
 		visible: tabs.tabs.map(({ pane }) => idOf(pane)).filter((id) => views.get(id)?.checkVisibility() === true),
 		isWrittenIn: (id) => {
 			const view = views.get(id);

@@ -10,6 +10,8 @@ export type Here = {
 	/** The tab the person is at; `undefined` at the chat. */
 	readonly at: string | undefined;
 	readonly phone: boolean;
+	readonly touch: boolean;
+	readonly width: number;
 	readonly visible: readonly string[];
 	/** Whether the person is writing in tab `id`, or left something typed in it. */
 	isWrittenIn(id: string): boolean;
@@ -19,6 +21,8 @@ export type Here = {
 export type Page = {
 	/** Whether this page can open tab `id` at all: an open file's tab only opens where a person opens it. */
 	canOpen(id: string): boolean;
+	/** Whether there is anything that draws tab `id` now: no view is drawn while its plugin is updated or off. */
+	canDraw(id: string): boolean;
 	/** Opens tab `id`, or goes to it where it is open; without `focus`, never moving where the person is. */
 	open(id: string, options: { readonly focus: boolean }): void;
 	close(ids: readonly string[]): void;
@@ -102,19 +106,19 @@ export class Follower {
 		else this.#page.saw(arrangement.revision);
 	}
 
-	/** What a page brings with it: all it has, for a chat no page joined yet; else only the tab a link led to. */
-	#firstChange({ tabs, front, revision, joined }: Arrangement, here: Here): Change | undefined {
-		const isNew = ({ id }: { readonly id: string }): boolean => !tabs.some((each) => each.id === id);
-		const at = here.tabs.find(({ id }) => id === here.at);
-		if (!joined) {
-			const open = here.tabs.filter(isNew).map(({ id, name }) => tab(id, name, "agent"));
-			return { open, front: at?.id ?? (revision === 0 ? (here.visible[0] ?? null) : null), joined: true };
-		}
-		if (at === undefined || at.id === front) return undefined;
-		if (isNew(at)) return { open: [tab(at.id, at.name, "person")] };
-		// A page left at this tab comes back to it too: then what an agent put in front since goes first.
+	/** What a page brings with it: every tab nobody closed, and the one a link led to. */
+	#firstChange({ tabs, front, revision, closed }: Arrangement, here: Here): Change | undefined {
 		const seen = this.#page.seen();
-		return seen === undefined || revision <= seen ? { front: at.id } : undefined;
+		const isNews = seen !== undefined && revision > seen;
+		const isNew = (id: string): boolean => !tabs.some((each) => each.id === id);
+		// Nobody knows who opened what was here before; the tab the person is at is theirs.
+		const open = here.tabs
+			.filter(({ id }) => isNew(id) && (!closed.includes(id) || (id === here.at && !isNews)))
+			.map(({ id, name }) => tab(id, name, id === here.at && revision > 0 ? "person" : "agent"));
+		// A page left at a tab comes back to it too: then what an agent put in front since goes first.
+		const at = here.at !== undefined && here.at !== front && (!isNews || open.some(({ id }) => id === here.at));
+		if (open.length === 0 && !at) return undefined;
+		return { open, front: at ? here.at : revision === 0 ? (here.visible[0] ?? null) : null };
 	}
 
 	/** What somebody did here since `known`. */
@@ -123,7 +127,7 @@ export class Follower {
 		const open = here.tabs
 			.filter(({ id }) => !known.ids.includes(id))
 			.map(({ id, name }) => tab(id, name, this.#agents.includes(id) ? "agent" : "person"));
-		const close = known.ids.filter((id) => !ids.includes(id));
+		const close = known.ids.filter((id) => !ids.includes(id) && this.#page.canDraw(id));
 		const front = this.#frontOf(here);
 		const moved = front !== known.front && front !== null;
 		if (open.length === 0 && close.length === 0 && !moved) return undefined;
@@ -131,8 +135,8 @@ export class Follower {
 	}
 
 	/** Closes and opens here what `arrangement` says; `waits` where that would cover what the person wrote. */
-	#follow({ revision, tabs, front }: Arrangement, here: Here): "nothing" | "changes" | "waits" {
-		const extra = idsOf(here).filter((id) => !tabs.some((each) => each.id === id));
+	#follow({ revision, tabs, front, closed }: Arrangement, here: Here): "nothing" | "changes" | "waits" {
+		const extra = idsOf(here).filter((id) => closed.includes(id));
 		const written = extra.filter((id) => here.isWrittenIn(id));
 		if (revision !== this.#keptAt) this.#kept = written;
 		const closing = extra.filter((id) => !written.includes(id));
@@ -200,6 +204,8 @@ export class Follower {
 		const view: PageView = {
 			revision,
 			phone: here.phone,
+			touch: here.touch,
+			width: here.width,
 			visible: [...here.visible],
 			writingIn: (isSeen ? undefined : here.visible.find((id) => here.isWrittenIn(id))) ?? null,
 			front: waits ? "waits" : isElsewhere ? "elsewhere" : "open",

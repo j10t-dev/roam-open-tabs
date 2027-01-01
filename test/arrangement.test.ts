@@ -6,7 +6,7 @@ import { type Arrangement, changed, UNKNOWN } from "../arrangement.ts";
 const OLD = { id: "old", name: "Old", by: "agent" } as const;
 const NEW = { id: "new", name: "New", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
-const SHOWN: Arrangement = { revision: 4, tabs: [OLD, NOTES, NEW], front: "new", joined: true };
+const SHOWN: Arrangement = { revision: 4, tabs: [OLD, NOTES, NEW], front: "new", closed: [] };
 
 describe("changing what is open", () => {
 	it("GIVEN nothing known yet WHEN two tabs are opened THEN they stand in order, the last one in front", () => {
@@ -14,7 +14,7 @@ describe("changing what is open", () => {
 			revision: 1,
 			tabs: [OLD, NEW],
 			front: "new",
-			joined: false,
+			closed: [],
 		});
 	});
 
@@ -23,7 +23,7 @@ describe("changing what is open", () => {
 			revision: 5,
 			tabs: [OLD, NOTES],
 			front: "notes",
-			joined: true,
+			closed: ["new"],
 		});
 	});
 
@@ -37,7 +37,7 @@ describe("changing what is open", () => {
 			revision: 5,
 			tabs: [OLD, NOTES, NEW, plate],
 			front: "new",
-			joined: true,
+			closed: [],
 		});
 	});
 
@@ -50,7 +50,16 @@ describe("changing what is open", () => {
 	});
 
 	it("GIVEN a change that changes nothing WHEN it is made THEN it is the same arrangement", () => {
-		assert.equal(changed(SHOWN, { close: ["gone"], front: "new" }), SHOWN);
+		assert.equal(changed(SHOWN, { open: [NEW], front: "new" }), SHOWN);
+	});
+
+	it("GIVEN a tab only some other device may have WHEN it is closed THEN that is remembered, until it is opened again", () => {
+		const closed = changed(SHOWN, { close: ["elsewhere"] });
+		assert.deepEqual(closed, { ...SHOWN, revision: 5, closed: ["elsewhere"] });
+		assert.equal(changed(closed, { close: ["elsewhere"] }), closed);
+
+		const again = changed(closed, { open: [{ id: "elsewhere", name: "Elsewhere", by: "person" }] });
+		assert.deepEqual(again.closed, []);
 	});
 
 	it("GIVEN a tab that is not open WHEN it is brought forward THEN nothing changes", () => {
