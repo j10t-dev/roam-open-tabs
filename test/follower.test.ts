@@ -20,6 +20,7 @@ class TestPage implements Page {
 	tabs: { id: string; name: string; unseen: boolean }[] = [];
 	front: string | undefined;
 	at: string | undefined;
+	preview: string | undefined;
 	writtenIn: string | undefined;
 	opensOnlyHere: string[] = [];
 	/** Views whose plugin isn't there now. */
@@ -39,6 +40,7 @@ class TestPage implements Page {
 		const isOpen = this.tabs.some((each) => each.id === id);
 		if (!isOpen) this.tabs.push({ id, name: id, unseen: !focus });
 		if (focus || (!isOpen && this.at === undefined)) this.front = id;
+		if (focus) this.preview = undefined;
 		if (focus) this.at = id;
 	};
 	close = (ids: readonly string[]): void => {
@@ -86,7 +88,8 @@ class TestPage implements Page {
 			phone: false,
 			touch: false,
 			width: 1280,
-			visible: this.front === undefined ? [] : [this.front],
+			visible: this.front === undefined || this.front === this.preview ? [] : [this.front],
+			preview: this.preview,
 			isWrittenIn: (id) => this.writtenIn === id,
 		};
 	}
@@ -281,6 +284,15 @@ describe("a page that follows", () => {
 
 		assert.deepEqual([page.front, page.server.front], ["guide", "guide"]);
 		assert.equal(page.tabs.find(({ id }) => id === "board")?.unseen, true);
+	});
+
+	it("GIVEN a preview the person reads WHEN something named opens by itself THEN the preview stays in sight", async () => {
+		page.preview = "file";
+		page.server = changed(page.server, { open: [tab("board")], by: "itself" });
+		await page.settle();
+
+		assert.equal(page.front, "file");
+		assert.ok(page.tabs.some(({ id }) => id === "board"));
 	});
 
 	it("GIVEN only what agents put there WHEN something named opens by itself THEN it is in front", async () => {

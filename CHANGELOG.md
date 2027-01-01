@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0]
+
+- What an agent's answer names opens by itself beside that chat, the first one in front, without the agent calling anything. Under the answer stands a button for each, which brings it forward, also later.
+- What the person went to stays in front, and what they closed by hand stays closed.
+- An answer that points to something that can't be opened, or claims that something is open while nothing is, goes back to the agent before it stands.
+- A tab is brought to the front without being drawn anew.
+
 ## [0.2.2]
 
 - No tab goes by itself any more: what a device had open from before is added to the chat's tabs, where it used to make way for those of the first device. A view keeps its tab while its plugin is updated. A tab closed before this version may come back once on each device that still has it.

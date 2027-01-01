@@ -1,6 +1,6 @@
 // What people had open before the plugin came stays open, on each of their devices, and so do Roam's own views.
 import assert from "node:assert/strict";
-import { cp, rm } from "node:fs/promises";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -34,7 +34,7 @@ it("GIVEN a big and a small window with different tabs WHEN the plugin comes and
 		await roam.install(chat);
 		await small.wait(`${TAB_NAMES}.join() === "Tracker"`);
 		// What the small window has is the chat's now.
-		await new Promise((resolve) => setTimeout(resolve, 2000));
+		await pause();
 		await chat.show(DESKTOP);
 
 		for (const window of [big, small])
@@ -75,7 +75,7 @@ it("GIVEN a plugin's own view in two windows WHEN that plugin is gone for a whil
 		await server.apply(context);
 		for (const window of [big, small]) await window.wait(`${TAB_NAMES}.join() === "Guide"`);
 		// Long enough for a page to have told that it was closed.
-		await new Promise((resolve) => setTimeout(resolve, 2000));
+		await pause();
 		await comes();
 
 		for (const window of [big, small]) await window.wait(both);
@@ -92,6 +92,33 @@ it("GIVEN a plugin's own view in two windows WHEN that plugin is gone for a whil
 		await roam.close();
 	}
 });
+
+it("GIVEN an open chat with a tab WHEN this plugin is updated THEN its tabs are still followed", async () => {
+	const roam = await openRoam("this plugin is updated while it runs", { without: true });
+	const { browser, server } = roam.page;
+	try {
+		const chat = await roam.chat([arranges({ open: ["Guide"] }), arranges({ open: ["Plate"] })], { toolsOn: false });
+		await roam.install(chat);
+		await chat.show(DESKTOP);
+		await chat.next();
+		await browser.settled(chat.view("Guide"));
+
+		const layout = join(server.userRoot, "open-tabs", "area-layout.tsx");
+		const code = await readFile(layout, "utf8");
+		await writeFile(layout, code.replace("return null;\n}", "return <i data-next-version hidden />;\n}"));
+		await server.apply(context);
+		await browser.wait("document.querySelector('[data-next-version]') !== null");
+		await chat.next();
+		await browser.settled(chat.view("Plate"));
+	} finally {
+		await roam.close();
+	}
+});
+
+/** Long enough for a page to have told, or to have taken a new version. */
+function pause(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, 2000));
+}
 
 /** The names of the tabs beside the chat, as an expression. */
 const TAB_NAMES = `[...document.querySelectorAll("[role=tab]")].map((tab) => tab.textContent.split(",")[0].trim()).filter((name) => name !== "Chat")`;

@@ -16,7 +16,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { chord, type GenerationHooks, type ToolHooks } from "@earendil-works/pi-roam/v1/worker";
-import { thingOf } from "./arrange.ts";
+import { isThere, thingOf } from "./arrange.ts";
 import type { Tab } from "./arrangement.ts";
 import { Chat, type Named } from "./contract.ts";
 import { type Nameable, namedIn, picturesIn, saysItIsOpen } from "./named.ts";
@@ -38,8 +38,11 @@ const OPENS_MAX = 3;
 /** How many things a tool's result may name and still be about them: more is a list it only read. */
 const ABOUT_MAX = 3;
 /** How long the end of a run may wait for this. */
-const LIMIT_MS = 6000;
+const LIMIT_MS = 3000;
 const ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g;
+
+/** What an answer named, as the chat keeps it and as its tab is called. */
+type Spoken = { readonly kept: Named; readonly tab: string };
 
 type Call = Parameters<ToolHooks["afterTool"]>[0];
 type Result = Parameters<ToolHooks["afterTool"]>[1];
@@ -53,7 +56,7 @@ export class AnswerTabs {
 	#hasAsked = false;
 	#hasOpened = false;
 	#wasSentBack = false;
-	#standing: { readonly answer: string; readonly named: readonly Named[] } | undefined;
+	#standing: { readonly answer: string; readonly spoken: readonly Spoken[] } | undefined;
 
 	constructor(session: SessionId, location: (context: Context) => Promise<Location | undefined>) {
 		this.#session = session;
@@ -83,44 +86,58 @@ export class AnswerTabs {
 	/** Reads `answer` before it stands. Answers what to tell the agent, if it has to answer again. */
 	async read(answer: Answer, context: Context): Promise<string | undefined> {
 		const text = answer.content.map((part) => (part.type === "text" ? part.text : "")).join("");
-		const named = await chord(async (ctx) => this.#namedBy(text, ctx), soon(context));
-		const wrong = this.#wrongIn(text, named);
-		if (wrong !== undefined && !this.#wasSentBack) {
-			this.#wasSentBack = true;
-			return wrong;
-		}
-		this.#standing = { answer: `a:${answer.timestamp}`, named };
-		return undefined;
+		this.#standing = undefined;
+		const limit = AbortSignal.timeout(LIMIT_MS);
+		const { spoken, wrong } = await chord(
+			async (ctx) => {
+				const named = await this.#namedBy(text, ctx);
+				return { spoken: named, wrong: await this.#wrongIn(text, named, ctx) };
+			},
+			withAbortSignal(limit, context),
+		);
+		// Cut short, what wasn't found may well be there.
+		limit.throwIfAborted();
+		// Also of one that goes back: a message sent meanwhile makes it stand.
+		this.#standing = { answer: `a:${answer.timestamp}`, spoken };
+		if (wrong === undefined || this.#wasSentBack) return undefined;
+		this.#wasSentBack = true;
+		return wrong;
 	}
 
 	/** Once the run has ended: opens what its answer named, and keeps that for the row under it. */
-	async ended(context: Context): Promise<void> {
-		const standing = this.#standing;
+	async ended(hasAnswered: boolean, context: Context): Promise<void> {
+		const standing = hasAnswered ? this.#standing : undefined;
 		this.#touched.clear();
 		this.#pictures = [];
 		this.#hasAsked = false;
 		this.#hasOpened = false;
 		this.#wasSentBack = false;
 		this.#standing = undefined;
-		if (standing === undefined || standing.named.length === 0) return;
-		const open: Tab[] = standing.named
-			.filter(({ trouble }) => trouble === null)
+		if (standing === undefined || standing.spoken.length === 0) return;
+		const open: Tab[] = standing.spoken
+			.filter(({ kept }) => kept.trouble === null)
 			.slice(0, OPENS_MAX)
-			.map(({ id, name }) => ({ id, name, by: "agent" }));
-		await chord(async (ctx) => {
-			const chat = await ctx.get(Chat, { session: this.#session });
-			await chat.keepNamed({ answer: standing.answer, named: [...standing.named] }, ctx);
-			if (open.length > 0) await chat.change({ open, front: open[0]?.id, by: "itself" }, ctx);
-		}, soon(context));
+			.map(({ kept, tab }) => ({ id: kept.id, name: tab, by: "agent" }));
+		await chord(
+			async (ctx) => {
+				const chat = await ctx.get(Chat, { session: this.#session });
+				await chat.keepNamed({ answer: standing.answer, named: standing.spoken.map(({ kept }) => kept) }, ctx);
+				if (open.length > 0) await chat.change({ open, front: open[0]?.id, by: "itself" }, ctx);
+			},
+			withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
+		);
 	}
 
-	#wrongIn(text: string, named: readonly Named[]): string | undefined {
-		const troubles = named.filter(({ trouble }) => trouble !== null);
+	async #wrongIn(text: string, spoken: readonly Spoken[], ctx: Ctx<PiRoamPrincipal>): Promise<string | undefined> {
+		const troubles = spoken.map(({ kept }) => kept).filter(({ trouble }) => trouble !== null);
 		if (troubles.length > 0) {
-			const which = troubles.map(({ name, trouble }) => `"${name}": ${trouble}`).join(" ");
+			const which = troubles.map(({ id, trouble }) => `${id}: ${trouble}`).join(" ");
 			return `Your answer doesn't stand yet: it points the person to something that can't be opened. ${which} Put that right, or say plainly that they can't see it. Then give your whole answer again; say nothing of this note.`;
 		}
-		if (this.#hasOpened || named.length > 0 || !saysItIsOpen(text)) return undefined;
+		if (this.#hasOpened || spoken.length > 0 || !saysItIsOpen(text)) return undefined;
+		// It may speak of one of those that are open: which, can't be told.
+		const chat = await ctx.get(Chat, { session: this.#session });
+		if (chat.arrangement.value.tabs.length > 0) return undefined;
 		return (
 			"Your answer doesn't stand yet: it says that something is open or shown beside this chat, but nothing is, as far " +
 			"as can be told. Name it exactly as it is called, and it opens by itself as a tab beside this chat; or open it " +
@@ -128,54 +145,81 @@ export class AnswerTabs {
 		);
 	}
 
-	async #namedBy(text: string, ctx: Ctx<PiRoamPrincipal>): Promise<readonly Named[]> {
-		const things = await this.#things(text, ctx);
-		const files = await lookedAtFiles(text, this.#session, await this.#location(ctx), ctx);
-		const ordered = [...namedIn(text, things), ...files].map(({ id, name }) => ({ id, name, trouble: null }));
-		const at = (name: string): number => text.indexOf(name);
-		ordered.sort((a, b) => at(a.name) - at(b.name));
-		const troubled = linkedIn(text).filter((id) => !things.some((thing) => thing.id === id));
-		const pictures = this.#pictures.map(
-			(id) => things.find((thing) => thing.id === id) ?? { id, name: "the picture" },
-		);
-		const shown: Named[] = [
-			...ordered,
-			...pictures.map(({ id, name }) => ({
-				id,
-				name,
-				trouble: things.some((each) => each.id === id) ? null : GONE,
-			})),
-			...troubled.map((id) => ({ id, name: id, trouble: GONE })),
-		];
-		return [...new Map(shown.reverse().map((each) => [each.id, each])).values()].reverse();
+	async #namedBy(text: string, ctx: Ctx<PiRoamPrincipal>): Promise<readonly Spoken[]> {
+		const location = await this.#location(ctx);
+		const [things, files] = await Promise.all([
+			this.#things(text, ctx),
+			lookedAtFiles(text, this.#session, location, ctx),
+		]);
+		const inWords = [...namedIn(text, things), ...files].sort((a, b) => a.at - b.at);
+		const pictures = things.filter(({ id }) => this.#pictures.includes(id));
+		// It says that something is shown, without a name: the one thing it worked on is that.
+		const used = things.filter(({ known, id }) => known === "used" && id !== YOUR_MOVE.tab);
+		const implied = inWords.length + pictures.length === 0 && used.length === 1 && saysItIsOpen(text) ? used : [];
+		const spoken = [...inWords, ...pictures, ...implied].map(({ id, name }) => ({
+			// Whoever may read the chat reads this, also who may not see the thing: no name the answer doesn't give.
+			kept: { id, name: text.includes(name) ? name : WITHOUT_NAME, trouble: null },
+			tab: name,
+		}));
+		const first = spoken.filter(({ kept }, at) => spoken.findIndex((each) => each.kept.id === kept.id) === at);
+		return [...first, ...(await this.#gone(text, things, ctx))];
+	}
+
+	/** What the answer links to or its question shows that isn't there. */
+	async #gone(text: string, things: readonly Nameable[], ctx: Ctx<PiRoamPrincipal>): Promise<readonly Spoken[]> {
+		const asked = [...new Set([...linkedIn(text), ...this.#pictures])];
+		const unknown = asked.filter((id) => !things.some((thing) => thing.id === id));
+		const there = await Promise.all(unknown.map((id) => isThere(id as ThingId, ctx)));
+		return unknown
+			.filter((_, at) => there[at] === false)
+			.map((id) => ({ kept: { id, name: WITHOUT_NAME, trouble: GONE }, tab: WITHOUT_NAME }));
 	}
 
 	/** What the answer may name: what the run was about, this chat's things, and what is open beside other chats. */
 	async #things(text: string, ctx: Ctx<PiRoamPrincipal>): Promise<readonly Nameable[]> {
-		const known = new Map<string, Nameable>();
-		const add = async (id: string, how: Nameable["known"]): Promise<void> => {
-			if (known.has(id)) return;
-			const thing = await thingOf(id as ThingId, this.#session, ctx);
-			if (thing !== undefined && LOOKED_AT.includes(thing.kind)) known.set(id, { id, name: thing.name, known: how });
-		};
-		for (const id of [...this.#pictures, ...linkedIn(text)]) await add(id, "used");
-		for (const [id, how] of this.#touched) await add(id, how);
-		for (const row of await rowsOf(this.#session, "" as KindName, "here", ctx)) {
-			if (LOOKED_AT.includes(row.kind) && row.letIn && !known.has(row.thing))
-				known.set(row.thing, { id: row.thing, name: row.name, known: "here" });
-		}
-		if (this.#hasAsked) {
-			for (const { name } of await rowsOf(this.#session, YOUR_MOVE.kind, "", ctx))
-				known.set(YOUR_MOVE.tab, { id: YOUR_MOVE.tab, name, known: "used" });
-		}
 		const chat = await ctx.get(Chat, { session: this.#session });
-		for (const { id } of chat.arrangement.value.tabs) await add(id, "here");
-		for (const { id, name } of await chat.elsewhere({}, ctx)) if (text.includes(name)) await add(id, "elsewhere");
-		return [...known.values()];
+		const [rows, moves, elsewhere] = await Promise.all([
+			rowsOf(this.#session, "" as KindName, "here", ctx),
+			this.#hasAsked ? rowsOf(this.#session, YOUR_MOVE.kind, "", ctx) : [],
+			chat.elsewhere({}, ctx),
+		]);
+		// The surest first: what is known of a thing already stays.
+		const how = new Map<string, Nameable["known"]>();
+		const add = (ids: Iterable<string>, known: Nameable["known"]): void => {
+			for (const id of ids) if (!how.has(id)) how.set(id, known);
+		};
+		add([...this.#pictures, ...linkedIn(text)], "used");
+		for (const [id, known] of this.#touched) add([id], known);
+		const here = rows.filter((row) => LOOKED_AT.includes(row.kind) && row.letIn);
+		add(
+			chat.arrangement.value.tabs.map(({ id }) => id),
+			"here",
+		);
+		add(
+			elsewhere
+				.filter(({ id, name }) => text.includes(name) && !here.some(({ thing }) => thing === id))
+				.map(({ id }) => id),
+			"elsewhere",
+		);
+		const asked = await Promise.all(
+			[...how].map(async ([id, known]) => {
+				const thing = await thingOf(id as ThingId, this.#session, ctx);
+				return thing !== undefined && LOOKED_AT.includes(thing.kind) ? [{ id, name: thing.name, known }] : [];
+			}),
+		);
+		return [
+			...asked.flat(),
+			...here
+				.filter(({ thing }) => !how.has(thing))
+				.map(({ thing, name }) => ({ id: thing, name, known: "here" as const })),
+			...moves.slice(0, 1).map(({ name }) => ({ id: YOUR_MOVE.tab, name, known: "used" as const })),
+		];
 	}
 }
 
 const GONE = "there is no such thing, or none you can reach.";
+/** What a button or a line says of a thing that the answer shows without its name. */
+const WITHOUT_NAME = "What this shows";
 
 /** The ids in the links of `text` to a thing's own page. */
 function linkedIn(text: string): readonly string[] {
@@ -184,10 +228,6 @@ function linkedIn(text: string): readonly string[] {
 
 function idsIn(text: string): readonly string[] {
 	return [...new Set(text.match(ID) ?? [])];
-}
-
-function soon(context: Context): Context {
-	return withAbortSignal(AbortSignal.timeout(LIMIT_MS), context);
 }
 
 async function rowsOf(session: SessionId, kind: KindName, from: "here" | "", ctx: Ctx<PiRoamPrincipal>) {

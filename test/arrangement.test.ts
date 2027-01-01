@@ -101,6 +101,18 @@ describe("changing what is open", () => {
 			assert.deepEqual([again.front, again.dismissed], ["board", []]);
 		});
 
+		it("GIVEN the first of three was closed by hand WHEN they are named THEN the second is in front", () => {
+			const closed = changed(changed(SHOWN, itself), { close: ["board"], by: "person", frontBy: "agent" });
+			const tab = (id: string) => ({ id, name: id, by: "agent" }) as const;
+			assert.equal(changed(closed, { ...itself, open: [board, tab("two"), tab("three")] }).front, "two");
+		});
+
+		it("GIVEN a person closed the tab in front WHEN the one behind it shows THEN that isn't their choice", () => {
+			const closed = changed(SHOWN, { close: ["new"], front: "old", by: "person", frontBy: "agent" });
+			assert.deepEqual([closed.front, closed.frontBy, closed.dismissed], ["old", "agent", ["new"]]);
+			assert.equal(changed(closed, itself).front, "board");
+		});
+
 		it("GIVEN a tab an agent closed WHEN it is named later THEN it opens", () => {
 			assert.equal(
 				changed(changed(SHOWN, { close: ["old"], by: "agent" }), { open: [OLD], by: "itself" }).front,

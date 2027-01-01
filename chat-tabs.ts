@@ -14,6 +14,8 @@ export type ChatTabs = {
 	readonly tabs: readonly ChatTab[];
 	/** The tab the person is at; `undefined` at the chat. */
 	readonly at: PaneId | undefined;
+	/** A preview in front in its panel. On a phone it covers the chat, and nothing can come over it. */
+	readonly preview?: PaneId | undefined;
 	readonly close: (panes: readonly PaneId[]) => void;
 	/** Shows a tab in its own panel, without going to it. A phone has no panels. */
 	readonly show?: (pane: PaneId) => void;

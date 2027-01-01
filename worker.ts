@@ -165,8 +165,8 @@ export default defineFacet((host, self) => {
 							});
 							return again === undefined ? undefined : { kind: "continue", continue: again };
 						},
-						onRunEnd: async (_end, api, context) => {
-							if (isMain(api.conversationId)) await tabs.ended(context);
+						onRunEnd: async (end, api, context) => {
+							if (isMain(api.conversationId)) await tabs.ended(end.kind === "answered", context);
 						},
 					}),
 				],

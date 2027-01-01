@@ -46,7 +46,8 @@ function Telling({ panes, tree, focused, onChange, onClose }: PaneLayoutProps) {
 		const session = area?.current?.closest("[data-coding-session]")?.getAttribute("data-coding-session");
 		if (session === null || session === undefined) return;
 		// A preview makes way for the next one by itself: it is the chat's once the person keeps it.
-		const pending = groupsOf(tree).map((group) => group.pending);
+		const groups = groupsOf(tree);
+		const pending = groups.map((group) => group.pending);
 		const order = panesOf(tree);
 		const tabs = panes
 			.filter(({ pane, closable }) => closable && !pending.includes(pane))
@@ -55,6 +56,8 @@ function Telling({ panes, tree, focused, onChange, onClose }: PaneLayoutProps) {
 		return tellChatTabs(session, "layout", {
 			tabs,
 			at: tabs.find(({ pane }) => pane === focused)?.pane,
+			preview:
+				groups.find(({ active, pending: preview }) => preview !== null && active === preview)?.active ?? undefined,
 			close: onClose,
 			show: (pane) => onChange({ kind: "activate", pane }),
 		});

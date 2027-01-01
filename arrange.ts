@@ -90,6 +90,12 @@ export async function thingOf(
 	return (await seenFrom(session, thing, ctx)) ?? (home && (await seenFrom(home, thing, ctx)));
 }
 
+/** Whether there is a thing `thing` at all, also one the agents can't reach. */
+export async function isThere(thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> {
+	const place = await ctx.get(ThingPlace, { thing }).catch(() => undefined);
+	return typeof place?.workspace.value === "string";
+}
+
 type Found = { readonly name: string; readonly kind: KindName };
 
 /** What agents call `tab`: its thing's name as it is now, and no name of one they can't reach. */

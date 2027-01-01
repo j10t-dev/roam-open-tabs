@@ -14,21 +14,23 @@ export async function lookedAtFiles(
 	session: SessionId,
 	location: Location | undefined,
 	ctx: Ctx<PiRoamPrincipal>,
-): Promise<readonly { readonly id: string; readonly name: string }[]> {
+): Promise<readonly { readonly id: string; readonly name: string; readonly at: number }[]> {
 	if (location?.machine === undefined) return [];
 	const { machine, folder } = location;
-	const paths = [...text.matchAll(IN_BACKTICKS)].flatMap(([, written]) => {
-		const path = written !== undefined && LOOKED_AT.test(written) ? resolvedPath(folder ?? "", written) : undefined;
-		return path?.startsWith("/") === true ? [path] : [];
-	});
-	if (paths.length === 0) return [];
-	const files = await ctx.get(Files, { workspace: session, machine }).catch(() => undefined);
-	const there: { id: string; name: string }[] = [];
-	for (const path of new Set(paths)) {
-		const found = await files?.info?.({ path }, ctx).catch(() => undefined);
-		if (found !== undefined) there.push({ id: fileTab(machine, path), name: lastName(path) });
+	const paths = new Map<string, number>();
+	for (const { 1: written = "", index } of text.matchAll(IN_BACKTICKS)) {
+		const path = LOOKED_AT.test(written) ? resolvedPath(folder ?? "", written) : undefined;
+		if (path?.startsWith("/") === true && !paths.has(path)) paths.set(path, index);
 	}
-	return there;
+	if (paths.size === 0) return [];
+	const files = await ctx.get(Files, { workspace: session, machine }).catch(() => undefined);
+	const there = await Promise.all(
+		[...paths].map(async ([path, at]) => {
+			const found = await files?.info?.({ path }, ctx).catch(() => undefined);
+			return found === undefined ? [] : [{ id: fileTab(machine, path), name: lastName(path), at }];
+		}),
+	);
+	return there.flat();
 }
 
 /** The tab of a file in Roam's File view: a part with a tab for each file. */

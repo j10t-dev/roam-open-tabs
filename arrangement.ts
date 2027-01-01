@@ -15,7 +15,7 @@ export const Arrangement = obj({
 	tabs: arr(Tab),
 	front: nullable(TabId),
 	/** Who put that one in front. What a person chose or has gone to, nothing that opens by itself covers. */
-	frontBy: oneOf("agent", "person"),
+	frontBy: oneOf("agent", "person", "itself"),
 	/**
 	 * What was closed, the latest last: a device that still has one of these closes it too. Any other tab a device
 	 * brings is added, as nobody closed it.
@@ -49,11 +49,16 @@ export const Change = obj({
 	 * last kind covers what a person chose, or brings back what they closed.
 	 */
 	by: oneOf("agent", "person", "itself"),
+	/** Who chose `front`, where that is somebody else: closing one tab by hand doesn't choose the one behind it. */
+	frontBy: opt(oneOf("agent", "person", "itself")),
 });
 export type Change = Static<typeof Change>;
 
 /** `before` after `change`; `before` itself where that changes nothing. */
-export function changed(before: Arrangement, { open: asked = [], close = [], front, by }: Change): Arrangement {
+export function changed(
+	before: Arrangement,
+	{ open: asked = [], close = [], front, by, frontBy = by }: Change,
+): Arrangement {
 	const open = by === "itself" ? asked.filter(({ id }) => !before.dismissed.includes(id)) : asked;
 	const left = before.tabs.filter(({ id }) => !close.includes(id));
 	const added = open.filter(
@@ -61,18 +66,20 @@ export function changed(before: Arrangement, { open: asked = [], close = [], fro
 	);
 	const tabs = [...left, ...added];
 	const isOpen = (id: string | null | undefined): id is string => tabs.some((tab) => tab.id === id);
-	const wanted = front === null ? undefined : [front, open.at(-1)?.id].find(isOpen);
-	const mayCover = by !== "itself" || before.frontBy === "agent" || !isOpen(before.front);
+	// What opens by itself comes with the first named first; an agent's own list ends with what it wants seen.
+	const instead = by === "itself" ? open[0]?.id : open.at(-1)?.id;
+	const wanted = front === null ? undefined : [front, instead].find(isOpen);
+	const mayCover = by !== "itself" || before.frontBy !== "person" || !isOpen(before.front);
 	const chosen = mayCover ? wanted : undefined;
 	const next = [chosen, before.front, tabs.at(-1)?.id].find(isOpen) ?? null;
 	const closed = remembered([...before.closed, ...close], isOpen);
 	const dismissed = remembered([...before.dismissed, ...(by === "person" ? close : [])], isOpen);
-	const isPersons = chosen === undefined ? next === before.front && before.frontBy === "person" : by === "person";
+	const keptBy = next === before.front ? before.frontBy : "agent";
 	const after: Arrangement = {
 		revision: before.revision + 1,
 		tabs,
 		front: next,
-		frontBy: isPersons ? "person" : "agent",
+		frontBy: chosen === undefined ? keptBy : frontBy,
 		closed,
 		dismissed,
 	};

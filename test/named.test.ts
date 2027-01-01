@@ -50,6 +50,32 @@ describe("what an answer names", () => {
 		assert.deepEqual(ids("Look board is closed.", { ...BOARD, known: "closed" }), []);
 	});
 
+	it("GIVEN the answer's own heading WHEN a thing not worked on is called the same THEN it isn't named", () => {
+		const steps = { ...FAR, name: "Next steps" };
+		for (const heading of ["## Next steps\nPrint it.", "**Next steps:**\n- Print it.", "Next steps: print it."])
+			assert.deepEqual(ids(heading, steps), [], heading);
+		assert.deepEqual(ids("**Notes**\nIt took an hour.", NOTES), []);
+		assert.deepEqual(ids("- Next steps\n- more", steps), [steps.id]);
+	});
+
+	it("GIVEN a thing worked on with a plain word for a name WHEN a sentence starts with the word THEN it isn't named", () => {
+		const plain = { ...BOARD, name: "Test" };
+		assert.deepEqual(ids("Test passed.", plain), []);
+		assert.deepEqual(ids("All is well. Test passed.", plain), []);
+		assert.deepEqual(ids("The Test is ready.", plain), [BOARD.id]);
+	});
+
+	it("GIVEN one thing by its id and another by its name WHEN read THEN each says where it stands", () => {
+		const text = `Look board first, then [this](/t/${V1.id}).`;
+		assert.deepEqual(
+			namedIn(text, [V1, BOARD]).map(({ id, at }) => [id, at]),
+			[
+				[BOARD.id, 0],
+				[V1.id, text.indexOf(V1.id)],
+			],
+		);
+	});
+
 	it("GIVEN a name in a block of code WHEN read THEN it isn't named", () => {
 		assert.deepEqual(ids("```\nLook board\n```", BOARD), []);
 	});
@@ -60,6 +86,7 @@ describe("whether an answer says that something is open", () => {
 		"I've opened the parts beside the chat.",
 		"All three parts are shown to the side.",
 		"It's open in the tab next to this chat.",
+		"The parts are shown beside your chat now.",
 		"The guide is now in front of you, in the right panel.",
 	])
 		it(`GIVEN "${text}" WHEN read THEN it does`, () => assert.equal(saysItIsOpen(text), true));
@@ -70,6 +97,11 @@ describe("whether an answer says that something is open", () => {
 		"I can't open it beside the chat.",
 		"Shall I open it beside the chat?",
 		"The side panel of the printer is open-source.",
+		"The Delete button is visible next to each row.",
+		"The error is now shown beside the field.",
+		"The tests open pages in a new tab.",
+		"Open the file next to it.",
+		"```\nIt is open beside this chat.\n```",
 	])
 		it(`GIVEN "${text}" WHEN read THEN it doesn't`, () => assert.equal(saysItIsOpen(text), false));
 });

@@ -18,9 +18,12 @@ const WORD = /[\p{L}\p{N}_]/u;
 /** What may stand right before and after a name that is marked as one. */
 const MARKS = /^(?:\*\*|__|[*_"'“‘«`@[])$/u;
 
-/** Those of `things` that `answer` names, in the order of its words, each once. */
-export function namedIn<T extends Nameable>(answer: string, things: readonly T[]): readonly T[] {
-	const text = answer.replaceAll(/```[\s\S]*?(?:```|$)/g, (block) => " ".repeat(block.length));
+/** Those of `things` that `answer` names and where it first does, in the order of its words. */
+export function namedIn<T extends Nameable>(
+	answer: string,
+	things: readonly T[],
+): readonly (T & { readonly at: number })[] {
+	const text = withoutCode(answer);
 	const found: { readonly thing: T; readonly at: number }[] = [];
 	for (const thing of things) {
 		const at = text.indexOf(thing.id);
@@ -36,7 +39,14 @@ export function namedIn<T extends Nameable>(answer: string, things: readonly T[]
 		}
 	}
 	found.sort((a, b) => a.at - b.at);
-	return [...new Map(found.map(({ thing }) => [thing.id, thing])).values()];
+	return found
+		.filter(({ thing }, index) => found.findIndex((each) => each.thing.id === thing.id) === index)
+		.map(({ thing, at }) => ({ ...thing, at }));
+}
+
+/** `answer` with its blocks of code blanked: all else stays where it was. */
+function withoutCode(answer: string): string {
+	return answer.replaceAll(/```[\s\S]*?(?:```|$)/g, (block) => " ".repeat(block.length));
 }
 
 /** The one thing called `name`, the nearest first; none where several are as near, or the agent has just closed it. */
@@ -59,21 +69,32 @@ function placesOf(name: string, text: string): readonly number[] {
 }
 
 function isMeant({ name, known }: Nameable, text: string, at: number): boolean {
-	if (known === "used") return true;
+	const before = text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+	const after = text.slice(at + name.length).split("\n", 1)[0] ?? "";
+	const isTelling = name.length >= TELLING_LENGTH && /\s/.test(name.trim());
 	const isMarked = MARKS.test(text.slice(at - 2, at)) || MARKS.test(text[at - 1] ?? "");
-	return isMarked || (name.length >= TELLING_LENGTH && /\s/.test(name.trim()));
+	if (known !== "used") {
+		// "## Next steps" or "**Summary:**" is the answer's own heading, whatever else is called that.
+		const isHeading = /^[#*_>\s]*$/.test(before) && /^[*_\s]*(?::|$)/.test(after);
+		return !isHeading && (isMarked || isTelling);
+	}
+	// "Test passed" is no widget called Test; "the Test" is one.
+	const isProperName = /^\p{Lu}/u.test(name) && /[\p{L}\p{N},;(] ?$/u.test(before);
+	return isMarked || isTelling || isProperName;
 }
 
 const OPEN = /\b(?:opened|open|shown|visible|showing|in front)\b/i;
-const BESIDE = /\b(?:beside|next to|to the side|on the side|in (?:the|a|its) (?:\w+ )?(?:tab|panel)|side panel)\b/i;
+/** Beside the chat and nowhere else: answers about a page being built speak of panels, tabs and sides too. */
+const BESIDE =
+	/\b(?:(?:beside|next to|to the (?:left|right) of) (?:this|the|our|your) (?:chat|conversation)|in front of you|to the side(?=[.!]?$)|in (?:the|your) (?:right|side) panel)\b/i;
 const NOT_SAID =
 	/\b(?:not|never|can't|cannot|couldn't|isn't|aren't|won't|shall|should|could|would|will|want|if|unless|to open)\b|n't\b|\?\s*$/i;
 
 /** Whether a sentence of `answer` says that something is open or shown beside the chat now. */
 export function saysItIsOpen(answer: string): boolean {
-	return answer
+	return withoutCode(answer)
 		.split(/(?<=[.!?])\s+|\n/)
-		.some((said) => OPEN.test(said) && BESIDE.test(said) && !NOT_SAID.test(said) && !/open-/i.test(said));
+		.some((said) => OPEN.test(said) && BESIDE.test(said) && !NOT_SAID.test(said));
 }
 
 /** The pictures a question shows, by the lines `picture: <id>` in it. */

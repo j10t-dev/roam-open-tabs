@@ -140,13 +140,16 @@ function hereOf(session: SessionId, tabs: ChatTabs, phone: boolean, typed: Typed
 			view,
 		]),
 	);
+	const isVisible = (id: string): boolean => views.get(id)?.checkVisibility() === true;
+	const preview = tabs.preview === undefined ? undefined : idOf(tabs.preview);
 	return {
 		tabs: tabs.tabs.map(({ pane, title, unseen }) => ({ id: idOf(pane), name: title, unseen })),
 		at: tabs.at === undefined ? undefined : idOf(tabs.at),
 		phone,
 		touch: window.matchMedia("(pointer: coarse)").matches,
 		width: window.innerWidth,
-		visible: tabs.tabs.map(({ pane }) => idOf(pane)).filter((id) => views.get(id)?.checkVisibility() === true),
+		visible: tabs.tabs.map(({ pane }) => idOf(pane)).filter(isVisible),
+		preview: preview !== undefined && isVisible(preview) ? preview : undefined,
 		isWrittenIn: (id) => {
 			const view = views.get(id);
 			return view !== undefined && isBeingWrittenIn(view, typed);
