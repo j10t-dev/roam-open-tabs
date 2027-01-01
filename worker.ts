@@ -10,6 +10,7 @@ import {
 	obj,
 	opt,
 	type SessionId,
+	type ThingId,
 	untilAborted,
 	Workspace,
 	withTicks,
@@ -40,6 +41,9 @@ import { Answer, answerOf } from "./words.ts";
 const LIST = agentTool(OpenTabsToolsKind.name, "list");
 const ARRANGE = agentTool(OpenTabsToolsKind.name, "arrange");
 const ROAM_OPEN = agentTool(Workspace.name, "open");
+
+/** How long after its hook the event of Roam's `open` may come. */
+const ECHO_MS = 1000;
 
 const WHEN_TO_USE = {
 	key: "open-tabs",
@@ -85,8 +89,15 @@ export default defineFacet((host, self) => {
 			before = done.catch(() => {});
 			return done;
 		};
+		// Roam's `open` is told twice, by its hook and by its event, in either order: the later one must not put its tab
+		// back in front of what came since.
+		const keptAt = new Map<string, number>();
 		part.onLive(async (ctx) => {
-			await shown.on(({ value: { thing } }) => inTurn(() => keep(session, thing, ctx)), ctx);
+			await shown.on(({ value: { thing } }) => {
+				const since = Date.now() - (keptAt.get(thing) ?? 0);
+				keptAt.delete(thing);
+				if (since > ECHO_MS) void inTurn(() => keep(session, thing, ctx)).catch(() => {});
+			}, ctx);
 			await untilAborted(ctx);
 		});
 		const whereItIs = async (context: Context): Promise<string> => {
@@ -102,13 +113,23 @@ export default defineFacet((host, self) => {
 					hook(ToolTask, {
 						afterTool: async (call, result, _api, context) => {
 							const shows = call.name === ROAM_OPEN && !result.isError;
+							if (shows) {
+								// Cast: Roam's tool checked its arguments before it ran.
+								const { thing } = call.arguments as { thing: ThingId };
+								keptAt.set(thing, Date.now());
+								await inTurn(() => keep(session, thing, context)).catch(() => {});
+							}
 							if (shows && call.parent !== undefined) {
 								// A script gets exactly what Roam's tool declares: the truth goes under the script's own output.
 								showing.add(call.parent.callId);
 								return undefined;
 							}
 							if (!shows && !showing.delete(call.id)) return undefined;
-							return withLine(result, await whereItIs(context));
+							// What was shown is shown: where it ended up is only what an agent should know besides.
+							return whereItIs(context).then(
+								(say) => withLine(result, say),
+								() => withLine(result, "where it ended up isn't known, so don't tell them that it is open."),
+							);
 						},
 					}),
 				],

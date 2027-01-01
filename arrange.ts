@@ -11,11 +11,15 @@ import {
 	type ThingId,
 	ThingPlace,
 	type WorkspaceId,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import type { Tab } from "./arrangement.ts";
 import { Chat } from "./contract.ts";
 import type { Outcome } from "./words.ts";
+
+/** How long the server may take, its wait for the pages included. Past that the agent goes on without it. */
+const LIMIT_MS = 8000;
 
 /** What an agent asks for, by the ids of things or of tabs that are open. */
 export type Asked = {
@@ -26,34 +30,42 @@ export type Asked = {
 
 /** Arranges the tabs beside `session`'s chat; `front` is opened where it isn't open. */
 export function arrange(session: SessionId, { open = [], close, front }: Asked, context: Context): Promise<Outcome> {
-	return chord(async (ctx) => {
-		const chat = await ctx.get(Chat, { session });
-		const ids = new Set(front === undefined ? open : [...open, front]);
-		const tabs: Tab[] = [];
-		for (const id of ids) {
-			const isOpen = chat.arrangement.value.tabs.find((tab) => tab.id === id);
-			tabs.push(isOpen ?? (await tabOf(id as ThingId, session, ctx)));
-		}
-		const outcome = await chat.arrange(
-			{
-				...(tabs.length === 0 ? {} : { open: tabs }),
-				...(close === undefined ? {} : { close: [...close] }),
-				...(front === undefined ? {} : { front }),
-			},
-			ctx,
-		);
-		const named = async (tab: Tab): Promise<Tab> => ({ ...tab, name: await nameNow(tab, session, ctx) });
-		return {
-			...outcome,
-			arrangement: { ...outcome.arrangement, tabs: await Promise.all(outcome.arrangement.tabs.map(named)) },
-			closed: await Promise.all(outcome.closed.map(named)),
-		};
-	}, context);
+	return chord(
+		async (ctx) => {
+			const chat = await ctx.get(Chat, { session });
+			const ids = new Set(front === undefined ? open : [...open, front]);
+			const tabs: Tab[] = [];
+			for (const id of ids) {
+				const isOpen = chat.arrangement.value.tabs.find((tab) => tab.id === id);
+				tabs.push(isOpen ?? (await tabOf(id as ThingId, session, ctx)));
+			}
+			const outcome = await chat.arrange(
+				{
+					...(tabs.length === 0 ? {} : { open: tabs }),
+					...(close === undefined ? {} : { close: [...close] }),
+					...(front === undefined ? {} : { front }),
+				},
+				ctx,
+			);
+			const named = async (tab: Tab): Promise<Tab> => ({ ...tab, name: await nameNow(tab, session, ctx) });
+			return {
+				...outcome,
+				arrangement: { ...outcome.arrangement, tabs: await Promise.all(outcome.arrangement.tabs.map(named)) },
+				closed: await Promise.all(outcome.closed.map(named)),
+			};
+		},
+		withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
+	);
 }
 
 /** Keeps `thing`, which something has just shown, as the front tab beside `session`'s chat. */
-export async function keep(session: SessionId, thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
-	await (await ctx.get(Chat, { session })).change({ open: [await tabOf(thing, session, ctx)] }, ctx);
+export function keep(session: SessionId, thing: ThingId, context: Context): Promise<void> {
+	return chord(
+		async (ctx) => {
+			await (await ctx.get(Chat, { session })).change({ open: [await tabOf(thing, session, ctx)] }, ctx);
+		},
+		withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
+	);
 }
 
 /** The tab of `thing` under its name; refused when the session's agents can't reach it. */

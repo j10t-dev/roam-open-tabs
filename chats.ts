@@ -31,7 +31,7 @@ import { openTabsPlugin } from "./plugin.ts";
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
 const WAIT_MS = 3000;
 
-const Arrangements = openTabsPlugin.table("arrangements", {
+const Arrangements = openTabsPlugin.table("chats", {
 	version: 1,
 	columns: { session: SessionId, arrangement: json(Arrangement, { version: 1 }) },
 	key: ["session"],
