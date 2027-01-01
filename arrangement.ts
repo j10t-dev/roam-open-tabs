@@ -14,7 +14,7 @@ export const Arrangement = obj({
 	revision: int({ min: 0 }),
 	tabs: arr(Tab),
 	front: nullable(TabId),
-	/** Who put that one in front. What a person chose or has gone to, nothing that opens by itself covers. */
+	/** Who put that one in front. What a person chose or has gone to, nothing that opens by itself covers while they are there. */
 	frontBy: oneOf("agent", "person", "itself"),
 	/**
 	 * What was closed, the latest last: a device that still has one of these closes it too. Any other tab a device
@@ -46,7 +46,7 @@ export const Change = obj({
 	front: opt(nullable(TabId)),
 	/**
 	 * Who does it: an `agent`, a `person` by hand, or nobody (`itself`), as what an answer names opens. Nothing of the
-	 * last kind covers what a person chose, or brings back what they closed.
+	 * last kind covers what a person chose while they are there, or brings back what they closed.
 	 */
 	by: oneOf("agent", "person", "itself"),
 	/** Who chose `front`, where that is somebody else: closing one tab by hand doesn't choose the one behind it. */
@@ -54,10 +54,14 @@ export const Change = obj({
 });
 export type Change = Static<typeof Change>;
 
-/** `before` after `change`; `before` itself where that changes nothing. */
+/**
+ * `before` after `change`; `before` itself where that changes nothing. Without `isWatched` nobody has the chat open:
+ * what opens by itself covers nothing anybody looks at, and waits in front.
+ */
 export function changed(
 	before: Arrangement,
 	{ open: asked = [], close = [], front, by, frontBy = by }: Change,
+	{ isWatched = true }: { readonly isWatched?: boolean } = {},
 ): Arrangement {
 	const open = by === "itself" ? asked.filter(({ id }) => !before.dismissed.includes(id)) : asked;
 	const left = before.tabs.filter(({ id }) => !close.includes(id));
@@ -69,7 +73,7 @@ export function changed(
 	// What opens by itself comes with the first named first; an agent's own list ends with what it wants seen.
 	const instead = by === "itself" ? open[0]?.id : open.at(-1)?.id;
 	const wanted = front === null ? undefined : [front, instead].find(isOpen);
-	const mayCover = by !== "itself" || before.frontBy !== "person" || !isOpen(before.front);
+	const mayCover = by !== "itself" || !isWatched || before.frontBy !== "person" || !isOpen(before.front);
 	const chosen = mayCover ? wanted : undefined;
 	const next = [chosen, before.front, tabs.at(-1)?.id].find(isOpen) ?? null;
 	const closed = remembered([...before.closed, ...close], isOpen);

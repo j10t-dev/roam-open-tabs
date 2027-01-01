@@ -90,6 +90,14 @@ describe("changing what is open", () => {
 			assert.deepEqual([after.front, after.frontBy, after.tabs.at(-1)], ["old", "person", board]);
 		});
 
+		it("GIVEN a tab the person chose WHEN one opens by itself while nobody is there THEN it waits in front, and theirs stays open", () => {
+			const chosen = changed(SHOWN, { front: "old", by: "person" });
+			const after = changed(chosen, itself, { isWatched: false });
+			assert.deepEqual([after.front, after.tabs.some(({ id }) => id === "old")], ["board", true]);
+			const closed = changed(after, { close: ["board"], by: "person" });
+			assert.equal(changed(closed, itself, { isWatched: false }), closed);
+		});
+
 		it("GIVEN the person has gone to the agent's tab WHEN one opens by itself THEN theirs stays", () => {
 			assert.equal(changed(changed(SHOWN, { front: "new", by: "person" }), itself).front, "new");
 		});

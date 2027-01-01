@@ -60,6 +60,25 @@ describe("what an answer names", () => {
 		await page.settled(chat.view("Look board"));
 	});
 
+	it("GIVEN a tab the person chose and left the chat WHEN something else is named THEN that is in front when they come back", async () => {
+		const other = await roam.chat([arranges({ open: ["Mine"] })]);
+		const chat = await roam.chat([arranges({ open: ["Guide"] }), says(["Look board"], "The Look board is ready.")]);
+		await chat.show();
+		await chat.next();
+		await pressTab(chat, "Guide");
+		await pause();
+		await other.show();
+		await page.settled(MESSAGE_BOX);
+		await pause();
+
+		await chat.next();
+		await pause();
+
+		await chat.show();
+		await page.settled(chat.view("Look board"));
+		assert.equal(await page.evaluate(`${tabs("Guide")}.length`), 1);
+	});
+
 	it("GIVEN five things WHEN they are named THEN the first three open, the first in front, and all have a button", async () => {
 		const names = ["One fit", "Two fit", "Three fit", "Four fit", "Five fit"];
 		const chat = await roam.chat([says(names, `Try ${names.join(", ")}.`)]);

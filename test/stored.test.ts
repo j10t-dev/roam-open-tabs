@@ -70,7 +70,7 @@ for (const [version, kept, read] of [
 			await on(path, defineFacet(serveStore), async (host) => {
 				const store = await host.get(ArrangementStore, {}, context);
 				const { before, after } = await store.change(
-					{ session: SESSION, change: { close: ["tracker"], by: "agent" } },
+					{ session: SESSION, change: { close: ["tracker"], by: "agent" }, isWatched: true },
 					context,
 				);
 

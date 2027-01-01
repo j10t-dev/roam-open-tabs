@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1]
+
+- What an answer names while nobody has the chat open waits in front for when they come, also where they had chosen another tab before they left.
+
 ## [0.3.0]
 
 - What an agent's answer names opens by itself beside that chat, the first one in front, without the agent calling anything. Under the answer stands a button for each, which brings it forward, also later.

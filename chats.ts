@@ -119,7 +119,11 @@ export const ArrangementStore = openTabsPlugin.local("store", {
 		answers: queries(AnswerRow, { chat: OfChat }),
 		keepNamed: method(obj({ session: SessionId, answer: str(), named: arr(Named) })),
 		elsewhere: method(OfChat, arr(obj({ id: TabId, name: str() }))),
-		change: method(obj({ session: SessionId, change: Change }), obj({ before: Arrangement, after: Arrangement })),
+		/** `isWatched`: whether anybody has the chat open. */
+		change: method(
+			obj({ session: SessionId, change: Change, isWatched: bool() }),
+			obj({ before: Arrangement, after: Arrangement }),
+		),
 		forget: method(OfChat),
 	},
 });
@@ -156,7 +160,8 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						query(Arrangements).where((row) => eq(row.session, session)),
 				},
 			),
-			change: ({ session, change }, ctx) => update(session, (before) => changed(before, change), ctx),
+			change: ({ session, change, isWatched }, ctx) =>
+				update(session, (before) => changed(before, change, { isWatched }), ctx),
 			answers: self.queries(
 				answers,
 				{ map: ({ answer, named }) => ({ answer, named }), reads: ["answer", "named"] },
@@ -228,7 +233,7 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
 				change: async (change, ctx) => {
-					await store.change({ session, change }, ctx);
+					await store.change({ session, change, isWatched: open.value > 0 }, ctx);
 					return null;
 				},
 				keepNamed: async (kept, ctx) => store.keepNamed({ session, ...kept }, ctx),
@@ -247,7 +252,7 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 					const isLook = change.open === undefined && close.length === 0 && typeof change.front !== "string";
 					const { before, after } = isLook
 						? { before: now, after: now }
-						: await store.change({ session, change: { ...change, close } }, ctx);
+						: await store.change({ session, change: { ...change, close }, isWatched: open.value > 0 }, ctx);
 					const followed = (view: PageView | undefined): view is PageView =>
 						view !== undefined && view.revision >= after.revision;
 					await until(
@@ -288,7 +293,8 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
 				isTold: self.derive([shown.byPage], ([byPage]) => Object.hasOwn(byPage, page)),
-				change: async (change, ctx) => (await store.change({ session, change }, ctx)).after.revision,
+				change: async (change, ctx) =>
+					(await store.change({ session, change, isWatched: true }, ctx)).after.revision,
 				show: (view, ctx) => shown.show({ page, view }, ctx),
 			};
 		},
