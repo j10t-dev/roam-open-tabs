@@ -1,6 +1,6 @@
 {
 	"name": "j10t-open-tabs",
-	"version": "0.2.0",
+	"version": "0.2.1",
 	"description": "Keeps the tabs beside a chat with the chat, so that its agent can arrange them at any time and a person finds them like that.",
 	"keywords": [
 		"pi-roam-plugin"

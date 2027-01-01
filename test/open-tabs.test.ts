@@ -42,6 +42,16 @@ describe("while nobody has the chat open", () => {
 		assert.deepEqual((await tabNames()).sort(), ["Guide", "Notes", "Plate"]);
 	});
 
+	it("GIVEN an agent that sends empty lists WHEN it arranges THEN they are nothing to do", async () => {
+		const chat = await roam.chat([arranges({ open: ["Guide"], close: [] }), arranges({ open: [], close: [] })]);
+		await goAway();
+
+		assert.deepEqual(namesOf(await next(chat)), ["Guide"]);
+		const answer = await next(chat);
+
+		assert.deepEqual({ tabs: namesOf(answer), kept: answer.kept }, { tabs: ["Guide"], kept: [] });
+	});
+
 	it("GIVEN an agent that knows only Roam's own open WHEN it opens a thing THEN it is told the truth, and the person finds it in front", async () => {
 		const chat = await roam.chat([roamOpens("Plate"), roamOpens("Guide", "Plate")]);
 		await chat.show();

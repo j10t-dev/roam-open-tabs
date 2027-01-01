@@ -172,8 +172,8 @@ function arrangeTool(session: SessionId) {
 			"nothing comes in front of one they are writing in. `say` is what came of it, in words you can pass on: say that " +
 			"something is open or in front only as it does.",
 		parameters: obj({
-			open: opt(arr(TabId, { min: 1, max: 20 })),
-			close: opt(arr(TabId, { min: 1, max: 100 })),
+			open: opt(arr(TabId, { max: 20 })),
+			close: opt(arr(TabId, { max: 100 })),
 			front: opt(TabId),
 		}),
 		structuredOutputSchema: Answer,
