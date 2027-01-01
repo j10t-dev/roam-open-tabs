@@ -66,6 +66,7 @@ npm install --ignore-scripts
 npm run format
 npm run check
 npm test
+git config core.hooksPath scripts/hooks   # once: a push then runs the check and the tests, and stops if one fails
 ```
 
 The tests open pages in Chrome or Chromium.
