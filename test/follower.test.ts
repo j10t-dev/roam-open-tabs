@@ -171,6 +171,30 @@ describe("a page's first look at a chat", () => {
 	});
 });
 
+describe("a page left with a preview open", () => {
+	beforeEach(() => {
+		page.tabs = ["guide", "plate"].map((id) => ({ id, name: id, unseen: false }));
+		page.preview = "file";
+		page.front = "file";
+	});
+
+	it("GIVEN something named opened since WHEN they come back THEN that is in front", async () => {
+		page.lastSeen = 3;
+		page.server = changed(SHOWN, { open: [tab("board")], by: "itself" }, { isWatched: false });
+		await page.settle();
+
+		assert.equal(page.front, "board");
+	});
+
+	it("GIVEN nothing new WHEN they come back THEN the preview is as they left it", async () => {
+		page.server = changed(SHOWN, { front: "plate", by: "itself" }, { isWatched: false });
+		page.lastSeen = page.server.revision;
+		await page.settle();
+
+		assert.equal(page.front, "file");
+	});
+});
+
 describe("a page that follows", () => {
 	beforeEach(async () => {
 		page.server = SHOWN;

@@ -66,6 +66,8 @@ export class Follower {
 	#agents: readonly string[] = [];
 	/** Tabs whose plugin is being updated or is off: they aren't drawn, and nobody closed them. */
 	#away: readonly string[] = [];
+	/** The front tab that came while nobody was at this page: they haven't seen it, whatever they left open. */
+	#cameMeanwhile: string | null = null;
 	#told = "";
 
 	constructor(page: Page) {
@@ -134,6 +136,7 @@ export class Follower {
 	#firstChange({ tabs, front, revision, closed }: Arrangement, here: Here): Change | undefined {
 		const seen = this.#page.seen();
 		const isNews = seen !== undefined && revision > seen;
+		if (isNews) this.#cameMeanwhile = front;
 		const isNew = (id: string): boolean => !tabs.some((each) => each.id === id);
 		// Nobody knows who opened what was here before; the tab the person is at is theirs.
 		const open = here.tabs
@@ -178,10 +181,10 @@ export class Follower {
 		const opening = [...missing.filter((id) => id !== front), ...missing.filter((id) => id === front)];
 		for (const id of opening) this.#page.open(id, { focus: false });
 		// What could be seen stays in sight, before it is ever drawn otherwise: the new tabs wait behind it, marked as new.
-		const isReading = frontBy === "itself" && here.preview !== undefined;
+		const reading = this.#readingInstead({ front, frontBy }, here);
 		const staying = front === null || !missing.includes(front) ? here.visible.filter((id) => left.includes(id)) : [];
 		if (missing.length > 0) {
-			for (const id of isReading && here.preview !== undefined ? [here.preview] : staying) this.#page.reveal(id);
+			for (const id of reading === undefined ? staying : [reading]) this.#page.reveal(id);
 		}
 		this.#known = { ids: [...left, ...missing], front: this.#known.front };
 		return closing.length + missing.length > 0 ? "changes" : "nothing";
@@ -192,12 +195,17 @@ export class Follower {
 		if (this.#broughtFor === revision) return false;
 		this.#broughtFor = revision;
 		if (front === null || here.phone || here.visible.includes(front)) return false;
-		if (frontBy === "itself" && here.preview !== undefined) return false;
+		if (this.#readingInstead({ front, frontBy }, here) !== undefined) return false;
 		if (!idsOf(here).includes(front) || !this.#page.canOpen(front)) return false;
 		if (here.visible.some((id) => here.isWrittenIn(id))) return false;
 		if (here.at === undefined) return this.#page.reveal(front);
 		this.#page.open(front, { focus: true });
 		return true;
+	}
+
+	/** The preview the person is reading, where nothing that came by itself may cover it. */
+	#readingInstead({ front, frontBy }: Pick<Arrangement, "front" | "frontBy">, { preview }: Here): string | undefined {
+		return frontBy === "itself" && front !== this.#cameMeanwhile ? preview : undefined;
 	}
 
 	/** The tab in front here. At the chat on a phone none can be seen: the one before stays it. */
