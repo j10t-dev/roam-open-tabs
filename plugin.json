@@ -1,0 +1,9 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "j10t.open-tabs",
+	"version": "0.1.0",
+	"title": "Open tabs",
+	"description": "Lets a session's agent see which tabs are open beside its chat, and close the ones a person no longer needs.",
+	"icon": "close",
+	"requires": ["pi.coding", "pi.harness", "pi.sessions", "pi.transcript"]
+}

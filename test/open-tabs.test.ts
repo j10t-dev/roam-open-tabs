@@ -1,0 +1,242 @@
+// The whole way in a real chat: a scripted agent opens, lists and closes tabs on a page a person is using.
+import assert from "node:assert/strict";
+import { after, afterEach, before, describe, it } from "node:test";
+import { SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
+import { Browser, PHONE } from "@earendil-works/pi-roam/v1/testing";
+import { closes, lists, openRoam, opens, type Roam } from "./chat.ts";
+
+const MESSAGE_BOX = "[data-composer-field] [contenteditable]";
+/** The button of the card an agent's open leaves in the chat. */
+const CARD_OPENS = "[data-things-shown-open]";
+
+let roam: Roam;
+let page: Browser;
+before(async () => {
+	roam = await openRoam();
+	page = roam.page.browser;
+});
+after(() => roam?.close());
+afterEach(async () => {
+	await page.leave();
+	assert.deepEqual(page.errors.splice(0), []);
+});
+
+describe("closing what the agent opened", () => {
+	it("GIVEN two tabs the agent opened WHEN it closes one THEN only the other is left, and the closed one can be opened again", async () => {
+		const chat = await roam.chat([
+			opens("Old bracket", "New bracket"),
+			closes("Old bracket"),
+			lists,
+			opens("Old bracket"),
+		]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("New bracket"));
+
+		assert.deepEqual(await chat.next(), {
+			closed: [{ id: "Old bracket", name: "Old bracket" }],
+			kept: [],
+			stillOpen: [{ id: "New bracket", name: "New bracket" }],
+		});
+		assert.deepEqual(await chat.next(), { tabs: [{ id: "New bracket", name: "New bracket", inFront: true }] });
+		assert.equal(await tabCount("Old bracket"), 0);
+
+		await chat.next();
+		await page.wait(`${tabs("Old bracket")}.length === 1`);
+	});
+
+	it("GIVEN the agent's tab, looked at and there after a reload WHEN it is closed THEN it goes, and the chat is in front", async () => {
+		const chat = await roam.chat([opens("Bracket"), closes("Bracket"), lists]);
+		await chat.show();
+		await chat.next();
+		await pressTab("Bracket");
+		await page.reload();
+		await page.settled(chat.view("Bracket"));
+
+		assert.deepEqual(await chat.next(), { closed: [{ id: "Bracket", name: "Bracket" }], kept: [], stillOpen: [] });
+		assert.deepEqual(await chat.next(), { tabs: [] });
+		await page.settled(MESSAGE_BOX);
+	});
+
+	it("GIVEN a phone with the agent's tab over the chat WHEN it is closed THEN the phone is back at the chat", async () => {
+		const chat = await roam.chat([opens("Plate", "Bracket"), lists, closes("Bracket", "Plate")]);
+		await chat.show(PHONE);
+		await chat.next();
+		await pressTab("Bracket");
+		await page.settled(chat.view("Bracket"));
+
+		assert.deepEqual(await chat.next(), {
+			tabs: [
+				{ id: "Plate", name: "Plate", inFront: false },
+				{ id: "Bracket", name: "Bracket", inFront: true },
+			],
+		});
+		assert.deepEqual(await chat.next(), {
+			closed: [
+				{ id: "Bracket", name: "Bracket" },
+				{ id: "Plate", name: "Plate" },
+			],
+			kept: [],
+			stillOpen: [],
+		});
+		await page.settled(MESSAGE_BOX);
+	});
+});
+
+describe("what stays", () => {
+	it("GIVEN a tab the person opened themselves, before a reload WHEN the agent closes it THEN it stays, and the agent is told why", async () => {
+		const chat = await roam.chat([opens("Notes"), closes("Notes")]);
+		await page.open("about:blank");
+		await chat.next();
+		await chat.show();
+		await page.settled(CARD_OPENS);
+		await page.click(CARD_OPENS);
+		await page.settled(chat.view("Notes"));
+		await page.reload();
+		await page.settled(chat.view("Notes"));
+
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			kept: [{ id: "Notes", name: "Notes", why: "The person opened it themselves." }],
+			stillOpen: [{ id: "Notes", name: "Notes" }],
+		});
+		assert.equal(await tabCount("Notes"), 1);
+	});
+
+	it("GIVEN a tab the person opened on their phone WHEN the agent closes its own on the laptop THEN the phone keeps it, and the agent is told both", async () => {
+		const chat = await roam.chat([opens("Bracket"), closes("Bracket")]);
+		await chat.show();
+		await chat.next();
+		await page.wait(`${tabs("Bracket")}.length === 1`);
+		const phone = await secondPage(chat.path);
+		try {
+			await phone.settled(CARD_OPENS);
+			await phone.click(CARD_OPENS);
+			await phone.settled(chat.view("Bracket"));
+
+			assert.deepEqual(await chat.next(), {
+				closed: [],
+				kept: [
+					{
+						id: "Bracket",
+						name: "Bracket",
+						why: "The person opened it themselves. That is on one page; it closed on another.",
+					},
+				],
+				stillOpen: [{ id: "Bracket", name: "Bracket" }],
+			});
+			assert.equal(await tabCount("Bracket"), 0);
+			assert.equal(await phone.evaluate(`${tabs("Bracket")}.length`), 1);
+		} finally {
+			await phone.close();
+		}
+	});
+
+	it("GIVEN the person is writing in the agent's tab WHEN it is closed THEN it stays until they are back at the message box", async () => {
+		const chat = await roam.chat([opens("Draft"), closes("Draft"), closes("Draft")]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("Draft"));
+		await page.click(`${chat.view("Draft")} [data-markdown-documents-edit]`);
+		await page.wait(`Boolean(${editor})`);
+		await page.evaluate(`${editor}.focus()`);
+		await page.call("Input.insertText", { text: "Half a sen" });
+		await page.wait(`${editor}.textContent === "Half a sen"`);
+
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			kept: [{ id: "Draft", name: "Draft", why: "The person is writing in it." }],
+			stillOpen: [{ id: "Draft", name: "Draft" }],
+		});
+
+		await page.click(MESSAGE_BOX);
+		assert.deepEqual(await chat.next(), { closed: [{ id: "Draft", name: "Draft" }], kept: [], stillOpen: [] });
+	});
+
+	it("GIVEN a field in the agent's tab with text typed and not sent WHEN the person is at the message box THEN the tab stays", async () => {
+		const chat = await roam.chat([opens("Form"), closes("Form"), closes("Form")]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("Form"));
+		await page.evaluate(
+			`document.querySelector(${JSON.stringify(chat.view("Form"))}).prepend(Object.assign(document.createElement("textarea"), { id: "form" }))`,
+		);
+		await page.type("#form", "Half a sen");
+		await page.click(MESSAGE_BOX);
+
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			kept: [{ id: "Form", name: "Form", why: "The person is writing in it." }],
+			stillOpen: [{ id: "Form", name: "Form" }],
+		});
+
+		await page.evaluate(`document.querySelector("#form").value = ""`);
+		assert.deepEqual(await chat.next(), { closed: [{ id: "Form", name: "Form" }], kept: [], stillOpen: [] });
+	});
+
+	it("GIVEN the person went on to another chat WHEN the agent closes its tab THEN it is told that nothing was closed, and the tab is there later", async () => {
+		const other = await roam.chat([]);
+		const chat = await roam.chat([opens("Bracket"), closes("Bracket")]);
+		await chat.show();
+		await chat.next();
+		await page.wait(`${tabs("Bracket")}.length === 1`);
+		await page.click(`[data-row-session="${other.session}"], a[href*="${other.session}"]`);
+		await page.wait(`!location.pathname.includes("${chat.session}")`);
+
+		assert.deepEqual(await chat.next(), {
+			closed: [],
+			kept: [{ id: "Bracket", why: "No page shows this chat now." }],
+			stillOpen: [],
+			note: "No page shows this chat now. What was open beside it is there again when the person comes back.",
+		});
+
+		await chat.show();
+		await page.wait(`${tabs("Bracket")}.length === 1`);
+	});
+});
+
+describe("who gets the tools", () => {
+	it("GIVEN a place where they are on WHEN its agent works THEN it is told when to use them", async () => {
+		const chat = await roam.chat([opens("Bracket")]);
+		await chat.next();
+
+		assert.match(await chat.toldAgent(), /close what you opened and they no longer need/);
+	});
+
+	it("GIVEN any other place WHEN its agent works THEN it is told nothing and has no such tool", async () => {
+		const chat = await roam.chat([lists], { toolsOn: false });
+
+		assert.match(String(await chat.next()), /does not exist/);
+		assert.doesNotMatch(await chat.toldAgent(), /close what you opened/);
+	});
+});
+
+/** Where a document's text is edited, as an expression: Roam's editor draws in a shadow root. */
+const editor = `document.querySelector("[data-text-editor]")?.shadowRoot?.querySelector("[contenteditable]")`;
+
+/** The tabs named `name`, as an expression. A phone's tab says after its name that nobody has seen it yet. */
+function tabs(name: string): string {
+	return `[...document.querySelectorAll("[role=tab]")].filter((tab) => tab.textContent.split(",")[0].trim() === ${JSON.stringify(name)})`;
+}
+
+function tabCount(name: string): Promise<number> {
+	return page.evaluate(`${tabs(name)}.length`);
+}
+
+async function pressTab(name: string): Promise<void> {
+	await page.wait(`${tabs(name)}.length === 1`);
+	await page.evaluate(`${tabs(name)}[0].setAttribute("data-test-press", "")`);
+	await page.click("[data-test-press]");
+}
+
+/** The chat on the same person's phone, beside the page of the test. */
+async function secondPage(path: string): Promise<Browser> {
+	const token = await page.evaluate<string>(`localStorage.getItem(${JSON.stringify(SIGN_IN_STORAGE)})`);
+	const phone = await Browser.start();
+	await phone.open(`${roam.page.origin}/_pi-roam/signed-in`);
+	await phone.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
+	await phone.size(PHONE);
+	await phone.open(`${roam.page.origin}${path}`);
+	await phone.settled("[data-composer-field]");
+	return phone;
+}
