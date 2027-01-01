@@ -60,6 +60,8 @@ export class Follower {
 	#keptAt: number | undefined;
 	/** Tabs that came without being shown to anybody: agents', through Roam's own open. */
 	#agents: readonly string[] = [];
+	/** Tabs whose plugin is being updated or is off: they aren't drawn, and nobody closed them. */
+	#away: readonly string[] = [];
 	#told = "";
 
 	constructor(page: Page) {
@@ -78,6 +80,7 @@ export class Follower {
 			this.#known = { ids: this.#known?.ids ?? [], front: this.#frontOf(here) };
 		}
 
+		this.#minds(arrangement, here);
 		const before = this.#known;
 		const mine = before === undefined ? this.#firstChange(arrangement, here) : this.#changeSince(before, here);
 		this.#known = { ids: idsOf(here), front: this.#frontOf(here) };
@@ -106,6 +109,17 @@ export class Follower {
 		else this.#page.saw(arrangement.revision);
 	}
 
+	/** Keeps account of tabs that leave and come back with their plugin. One that was closed meanwhile goes now. */
+	#minds({ closed }: Arrangement, here: Here): void {
+		const ids = idsOf(here);
+		const back = this.#away.filter((id) => ids.includes(id));
+		const left = (this.#known?.ids ?? []).filter((id) => !ids.includes(id) && !this.#page.canDraw(id));
+		this.#away = [...this.#away.filter((id) => !back.includes(id)), ...left];
+		if (back.length === 0 || this.#known === undefined) return;
+		this.#known = { ...this.#known, ids: [...this.#known.ids, ...back] };
+		if (back.some((id) => closed.includes(id))) this.#followed = -1;
+	}
+
 	/** What a page brings with it: every tab nobody closed, and the one a link led to. */
 	#firstChange({ tabs, front, revision, closed }: Arrangement, here: Here): Change | undefined {
 		const seen = this.#page.seen();
@@ -127,7 +141,7 @@ export class Follower {
 		const open = here.tabs
 			.filter(({ id }) => !known.ids.includes(id))
 			.map(({ id, name }) => tab(id, name, this.#agents.includes(id) ? "agent" : "person"));
-		const close = known.ids.filter((id) => !ids.includes(id) && this.#page.canDraw(id));
+		const close = known.ids.filter((id) => !ids.includes(id) && !this.#away.includes(id));
 		const front = this.#frontOf(here);
 		const moved = front !== known.front && front !== null;
 		if (open.length === 0 && close.length === 0 && !moved) return undefined;
@@ -176,7 +190,7 @@ export class Follower {
 	#frontOf({ at, visible }: Here): string | null {
 		const before = this.#known?.front ?? null;
 		if (at !== undefined && visible.includes(at)) return at;
-		if (before !== null && visible.includes(before)) return before;
+		if (before !== null && (visible.includes(before) || this.#away.includes(before))) return before;
 		return visible[0] ?? before;
 	}
 

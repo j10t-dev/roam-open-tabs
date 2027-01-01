@@ -19,9 +19,9 @@ export function openerOf(id: string, parts: readonly SessionPart[]): Opener | un
 	return (side, options) => side.open({ part: name } as SidePartToken<string>, value, options);
 }
 
-/** Whether a plugin that is here now draws tab `id`. Things have their own page always. */
-export function isDrawn(id: string, parts: readonly SessionPart[]): boolean {
-	return !id.startsWith("side:") || parts.some((each) => each.slot === "side" && each.part === wordsOf(id)[0]);
+/** The part that draws tab `id`; `undefined` for a thing, which always has its own page. */
+export function partOf(id: string): string | undefined {
+	return id.startsWith("side:") ? wordsOf(id)[0] : undefined;
 }
 
 /** Roam names its own views `side:<part>`, or `side:<part>/<piece…>` where each piece has a tab. */

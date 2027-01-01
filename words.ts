@@ -49,11 +49,16 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 	const tab = quoted(arrangement, front);
 	const said: string[] = [];
 	if (notLoaded > 0) said.push("A page with this chat has to be reloaded before it follows. Ask them to reload it.");
-	const showing = pages.filter(({ visible }) => visible.includes(front)).map((page) => whereIs(page, pages));
-	if (showing.length > 0) said.push(`${tab} is in front ${[...new Set(showing)].join(" and ")}.`);
-	for (const page of pages.filter(({ visible }) => !visible.includes(front))) {
-		const where = whereIs(page, pages);
-		const there = capital(where);
+	const places = placesOf(pages);
+	const showing = places.filter((_, at) => pages[at]?.visible.includes(front));
+	if (showing.length > 0) said.push(`${tab} is in front ${showing.join(" and ")}.`);
+	for (const [at, page] of pages.entries()) {
+		if (page.visible.includes(front)) continue;
+		const there = capital(places[at] ?? "");
+		if (page.front === "elsewhere") {
+			said.push(pages.length === 1 ? `${tab} can't be shown ${places[at]}.` : `${there} ${tab} can't be shown now.`);
+			continue;
+		}
 		if (page.phone) {
 			const [other] = page.visible;
 			const shows = other === undefined ? "the chat stays" : `${quoted(arrangement, other)} is`;
@@ -62,20 +67,12 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 		}
 		const subject = pages.length === 1 ? tab : `${there} ${tab}`;
 		const writing = page.writingIn === null ? undefined : quoted(arrangement, page.writingIn);
-		switch (page.front) {
-			case "elsewhere":
-				said.push(`${subject} doesn't show: it only does where it was opened.`);
-				break;
-			case "waits":
-				said.push(`${subject} comes to the front once they have finished writing in ${writing ?? "another tab"}.`);
-				break;
-			case "open": {
-				const why = writing === undefined ? "" : `: they are writing in ${writing}`;
-				said.push(
-					`${subject} is open but not in front${why}. It is one press away, in the row of tabs beside the chat.`,
-				);
-			}
+		if (page.front === "waits") {
+			said.push(`${subject} comes to the front once they have finished writing in ${writing ?? "another tab"}.`);
+			continue;
 		}
+		const why = writing === undefined ? "" : `: they are writing in ${writing}`;
+		said.push(`${subject} is open but not in front${why}. It is one press away, in the row of tabs beside the chat.`);
 	}
 	if (silent > 0) said.push(`A page with this chat is asleep: ${tab} will be in front there when it wakes.`);
 	if (pages.length + silent + notLoaded === 0) {
@@ -86,18 +83,26 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 	return said;
 }
 
-/** Which of `pages` is meant, in words for the person: by what it is when there are several. */
-function whereIs(page: PageView, pages: readonly PageView[]): string {
-	const isPhone = ({ phone, touch }: PageView): boolean => phone && touch;
-	if (pages.length === 1) {
-		if (isPhone(page)) return "on the phone they have open";
-		return page.phone ? "in the small window they have open" : "on the page they have open now";
+/** Where each of `pages` is, in words for the person: told from the others when there are several. */
+function placesOf(pages: readonly PageView[]): readonly string[] {
+	const [only] = pages;
+	if (pages.length === 1 && only !== undefined) {
+		if (only.phone && only.touch) return ["on the phone they have open"];
+		return [only.phone ? "in the small window they have open" : "on the page they have open now"];
 	}
-	if (isPhone(page)) return "on the phone";
-	const widths = [...new Set(pages.filter((each) => !isPhone(each)).map(({ width }) => width))];
-	if (pages.filter((each) => !isPhone(each)).length === 1) return "on the computer";
-	if (widths.length === 2) return page.width === Math.max(...widths) ? "in the big window" : "in the small window";
-	return `in the window ${page.width} pixels wide`;
+	const windows = pages.filter(({ touch }) => !touch).map(({ width }) => width);
+	const nameOf = ({ phone, touch, width }: PageView): string => {
+		if (touch) return phone ? "phone" : "tablet";
+		if (windows.length === 1) return "computer";
+		if (windows.length > 2 || windows[0] === windows[1]) return "window";
+		return width === Math.max(...windows) ? "big window" : "small window";
+	};
+	const names = pages.map(nameOf);
+	return names.map((name, at) => {
+		const which =
+			names.indexOf(name) === names.lastIndexOf(name) ? "the" : names.indexOf(name) === at ? "one" : "another";
+		return `${name.endsWith("window") ? "in" : "on"} ${which} ${name}`;
+	});
 }
 
 function capital(words: string): string {

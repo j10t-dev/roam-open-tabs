@@ -2,7 +2,7 @@
 
 ## [0.2.2]
 
-- No tab goes by itself any more: what a device had open from before is added to the chat's tabs, where it used to make way for those of the first device. A view keeps its tab while its plugin is updated.
+- No tab goes by itself any more: what a device had open from before is added to the chat's tabs, where it used to make way for those of the first device. A view keeps its tab while its plugin is updated. A tab closed before this version may come back once on each device that still has it.
 - A tab can be closed before the device that has it has been there: it goes when it comes.
 - With several pages open, `say` tells which one it means: the computer, the phone, the big or the small window.
 

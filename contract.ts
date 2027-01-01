@@ -57,7 +57,7 @@ export type PageView = Static<typeof PageView>;
 
 /** A chat's arrangement as its own agents hold it. */
 export const Chat = openTabsPlugin.remote("arrangement", {
-	version: 1,
+	version: 2,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -84,7 +84,7 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 export const ChatPage = openTabsPlugin.remote(
 	"arrangement-page",
 	{
-		version: 1,
+		version: 2,
 		params: { session: SessionId, page: str() },
 		hostAddress: () => Server(),
 		admission: obj({}),

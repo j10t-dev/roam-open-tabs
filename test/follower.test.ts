@@ -194,6 +194,34 @@ describe("a page that follows", () => {
 		assert.ok(page.tabs.some(({ id }) => id === "side:list"));
 	});
 
+	it("GIVEN a view whose plugin is away WHEN somebody closes it meanwhile THEN it goes when the plugin is back", async () => {
+		page.press("side:list");
+		await page.settle();
+		page.at = undefined;
+		page.away = ["side:list"];
+		page.front = "plate";
+		await page.settle();
+		page.server = changed(page.server, { close: ["side:list"] });
+		await page.settle();
+		page.away = [];
+		await page.settle();
+
+		assert.ok(!page.server.tabs.some(({ id }) => id === "side:list"));
+		assert.ok(!page.tabs.some(({ id }) => id === "side:list"));
+	});
+
+	it("GIVEN the front view's plugin is away WHEN another tab shows meanwhile THEN the front one stays it for everybody", async () => {
+		page.press("side:list");
+		await page.settle();
+		page.at = undefined;
+		page.away = ["side:list"];
+		page.front = "plate";
+
+		await page.settle();
+
+		assert.equal(page.server.front, "side:list");
+	});
+
 	it("GIVEN a file that only opens here WHEN it becomes the front one THEN it isn't closed to bring it forward", async () => {
 		page.opensOnlyHere = ["side:file"];
 		page.press("side:file");

@@ -48,7 +48,7 @@ export function tabsOverChat(frame: Element): ChatTabs | undefined {
 	const row = [...frame.querySelectorAll("[data-pane-tab]")].flatMap((tab) => {
 		const close = tab.querySelector<HTMLElement>("[data-pane-close]");
 		const pane = tab.getAttribute("data-pane-tab");
-		if (close === null || pane === null) return [];
+		if (close === null || pane === null || tab.hasAttribute("data-pane-pending")) return [];
 		const title = tab.querySelector("[data-pane-title]")?.textContent ?? "";
 		const unseen = tab.querySelector("[data-pane-unseen]") !== null;
 		// Cast: Roam's own mark of the tab's pane.

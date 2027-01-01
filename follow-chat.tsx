@@ -27,7 +27,7 @@ import { type ChatTabs, tabsOverChat, tellChatTabs, useToldTabs } from "./chat-t
 import { ChatPage } from "./contract.ts";
 import { Follower, type Here, type Page } from "./follower.ts";
 import { openTabsPlugin } from "./plugin.ts";
-import { isDrawn, openerOf } from "./tab-opener.ts";
+import { openerOf, partOf } from "./tab-opener.ts";
 
 const READ = ["arrangement", "isTold"] as const;
 
@@ -71,13 +71,21 @@ function Following({ session, side, parts }: FollowingProps) {
 	useLayoutEffect(() => {
 		latest.current = now;
 	});
+	// Parts some plugin had on this page. One of them that is missing is away; one never met is Roam's own business.
+	const met = useRef(new Set<string>());
+	useLayoutEffect(() => {
+		for (const name of namesOf(parts)) met.current.add(name);
+	}, [parts]);
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(timer.current), []);
 	const [follower] = useState(() => {
 		const tabs = (): ChatTabs | undefined => latest.current.told ?? tabsOver(session);
 		return new Follower({
 			canOpen: (id) => openerOf(id, latest.current.parts) !== undefined,
-			canDraw: (id) => isDrawn(id, latest.current.parts),
+			canDraw: (id) => {
+				const part = partOf(id);
+				return part === undefined || !met.current.has(part) || namesOf(latest.current.parts).includes(part);
+			},
 			open: (id, options) => openerOf(id, latest.current.parts)?.(latest.current.side, options),
 			close: (ids) => tabs()?.close(ids.map(paneOf)),
 			change: async (change) => {
@@ -100,6 +108,15 @@ function Following({ session, side, parts }: FollowingProps) {
 		} satisfies Page);
 	});
 
+	// While a tab covers the chat Roam tells of no change there: the row of tabs itself does.
+	useEffect(() => {
+		const frame = frameOf(session);
+		if (told !== undefined || frame === null) return;
+		const row = new MutationObserver(() => again());
+		row.observe(frame, { subtree: true, childList: true, attributeFilter: ["data-active"] });
+		return () => row.disconnect();
+	}, [session, told]);
+
 	// After each commit that changed something: what is on the page is what the person sees.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `step` asks for another look.
 	useEffect(() => {
@@ -113,6 +130,10 @@ function Following({ session, side, parts }: FollowingProps) {
 		}
 	}, [session, arrangement, isTold, told, phone, typed, follower, step]);
 	return null;
+}
+
+function namesOf(parts: readonly SessionPart[]): readonly string[] {
+	return parts.map(({ part }) => part);
 }
 
 function hereOf(session: SessionId, tabs: ChatTabs, phone: boolean, typed: TypedFields): Here {
@@ -173,7 +194,8 @@ function MainChatOnly({ session, conversation, tabs }: TellProps & { readonly co
 
 function Telling({ session, tabs: { views, close } }: TellProps) {
 	useLayoutEffect(() => {
-		const beside = views.filter(({ closable }) => closable);
+		// A preview makes way for the next one by itself: it is the chat's once the person keeps it.
+		const beside = views.filter(({ closable, pending }) => closable && !pending);
 		const at = beside.find(({ shown }) => shown)?.pane;
 		return tellChatTabs(session, { tabs: beside, at, close });
 	}, [session, views, close]);

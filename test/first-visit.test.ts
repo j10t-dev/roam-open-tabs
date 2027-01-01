@@ -1,9 +1,12 @@
 // What people had open before the plugin came stays open, on each of their devices, and so do Roam's own views.
 import assert from "node:assert/strict";
+import { cp, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { it } from "node:test";
-import { SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
+import { fileURLToPath } from "node:url";
+import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
 import { Browser, DESKTOP } from "@earendil-works/pi-roam/v1/testing";
-import { arranges, openRoam, roamOpens } from "./chat.ts";
+import { arranges, lists, openRoam, roamOpens } from "./chat.ts";
 
 const SMALL = { width: 800, height: 700, phone: false };
 const CARD_OPENS = "[data-things-shown-open]";
@@ -38,6 +41,52 @@ it("GIVEN a big and a small window with different tabs WHEN the plugin comes and
 			await window.wait(`${TAB_NAMES}.length === 2 && ${TAB_NAMES}.sort().join() === "Changes,Tracker"`);
 		await big.reload();
 		await big.wait(`${TAB_NAMES}.sort().join() === "Changes,Tracker"`);
+	} finally {
+		await small.close();
+		await roam.close();
+	}
+});
+
+it("GIVEN a plugin's own view in two windows WHEN that plugin is gone for a while and comes back THEN the tab is in both again", async () => {
+	const roam = await openRoam("a plugin goes and comes while it runs");
+	const big = roam.page.browser;
+	const small = await Browser.start();
+	try {
+		const { server } = roam.page;
+		const ownView = join(server.userRoot, "own-view");
+		const comes = async (): Promise<void> => {
+			await cp(fileURLToPath(new URL("./own-view", import.meta.url)), ownView, { recursive: true });
+			await server.apply(context);
+		};
+		await comes();
+		const chat = await roam.chat([arranges({ open: ["Guide"] }), lists]);
+		await chat.show(DESKTOP);
+		await chat.next();
+		await addRoamsOwn(big, "To do");
+		const token = await big.evaluate<string>(`localStorage.getItem(${JSON.stringify(SIGN_IN_STORAGE)})`);
+		await small.open(`${roam.page.origin}/_pi-roam/signed-in`);
+		await small.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
+		await small.size(SMALL);
+		await small.open(`${roam.page.origin}${chat.path}`);
+		const both = `${TAB_NAMES}.sort().join() === "Guide,To do"`;
+		await small.wait(both);
+
+		await rm(ownView, { recursive: true });
+		await server.apply(context);
+		for (const window of [big, small]) await window.wait(`${TAB_NAMES}.join() === "Guide"`);
+		// Long enough for a page to have told that it was closed.
+		await new Promise((resolve) => setTimeout(resolve, 2000));
+		await comes();
+
+		for (const window of [big, small]) await window.wait(both);
+		const { tabs } = (await chat.next()) as { tabs: readonly { name: string; openedBy: string }[] };
+		assert.deepEqual(
+			tabs.map(({ name, openedBy }) => [name, openedBy]),
+			[
+				["Guide", "agent"],
+				["To do", "person"],
+			],
+		);
 	} finally {
 		await small.close();
 		await roam.close();

@@ -73,7 +73,7 @@ describe("where the front tab is", () => {
 	it("GIVEN a file another device opened WHEN told THEN it is not promised here", () => {
 		assert.equal(
 			say({ pages: [{ ...COMPUTER, visible: [], front: "elsewhere" }] }),
-			`"Guide" doesn't show: it only does where it was opened.`,
+			`"Guide" can't be shown on the page they have open now.`,
 		);
 	});
 
@@ -99,6 +99,31 @@ describe("where the front tab is", () => {
 			/in front in the big window\. In the small window the chat stays in front:/,
 		);
 		assert.match(say({ pages: [narrow] }), /^In the small window they have open the chat stays in front:/);
+	});
+
+	it("GIVEN two phones, or two windows alike WHEN told THEN one is told from the other", () => {
+		assert.match(
+			say({ pages: [{ ...PHONE, visible: ["guide"] }, PHONE] }),
+			/^"Guide" is in front on one phone\. On another phone the chat stays in front:/,
+		);
+		assert.match(
+			say({ pages: [COMPUTER, { ...COMPUTER, visible: [] }] }),
+			/^"Guide" is in front in one window\. In another window "Guide" is open but not in front\./,
+		);
+	});
+
+	it("GIVEN a tablet and a phone WHEN told THEN it isn't called a computer", () => {
+		assert.match(
+			say({ pages: [{ ...COMPUTER, touch: true, width: 1180 }, PHONE] }),
+			/^"Guide" is in front on the tablet\./,
+		);
+	});
+
+	it("GIVEN a phone that can't show it WHEN told THEN it is not promised there", () => {
+		assert.match(
+			say({ pages: [COMPUTER, { ...PHONE, front: "elsewhere" }] }),
+			/On the phone "Guide" can't be shown now\.$/,
+		);
 	});
 
 	it("GIVEN two windows that both show it WHEN told THEN it is said once", () => {

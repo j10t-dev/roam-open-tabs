@@ -18,6 +18,7 @@ import {
 	method,
 	nullable,
 	obj,
+	oneOf,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -30,7 +31,7 @@ import {
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
-import { Arrangement, Change, changed, Tab, TabId, UNKNOWN } from "./arrangement.ts";
+import { Arrangement, Change, changed, UNKNOWN } from "./arrangement.ts";
 import { Chat, ChatPage, PageView, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
@@ -40,8 +41,8 @@ const WAIT_MS = 3000;
 /** Version 1 knew only whether any page had been there, not what was closed. */
 const ArrangementV1 = obj({
 	revision: int({ min: 0 }),
-	tabs: arr(Tab),
-	front: nullable(TabId),
+	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
+	front: nullable(str({ min: 1 })),
 	joined: bool(),
 });
 

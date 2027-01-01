@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "acme.own-view",
+	"version": "0.1.0",
+	"title": "Own view",
+	"description": "A plugin with a view of its own beside a chat, for the tests.",
+	"requires": ["pi.transcript"]
+}
