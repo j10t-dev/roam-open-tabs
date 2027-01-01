@@ -76,9 +76,7 @@ export function changed(
 	{ open: asked = [], close = [], front, mentioned = [], touched = [], by, frontBy = by }: Change,
 	{ isWatched = true, endsQuestion = false }: { readonly isWatched?: boolean; readonly endsQuestion?: boolean } = {},
 ): Arrangement {
-	const staysClosed = (id: string): boolean =>
-		before.dismissed.includes(id) || (before.over.includes(id) && mentioned.includes(id));
-	const open = by === "itself" ? asked.filter(({ id }) => !staysClosed(id)) : asked;
+	const open = by === "itself" ? asked.filter(({ id }) => !staysClosed(before, id, mentioned.includes(id))) : asked;
 	const left = before.tabs.filter(({ id }) => !close.includes(id));
 	const added = open.filter(
 		({ id }, at) => !left.some((tab) => tab.id === id) && open.findIndex((tab) => tab.id === id) === at,
@@ -116,6 +114,11 @@ export function changed(
 		isSame(dismissed, before.dismissed) &&
 		isSame(over, before.over);
 	return same && before.revision > 0 ? before : after;
+}
+
+/** Whether tab `id` doesn't open by itself: a person closed it, or it went with its question and is only mentioned. */
+export function staysClosed({ dismissed, over }: Arrangement, id: string, isMentioned: boolean): boolean {
+	return dismissed.includes(id) || (over.includes(id) && isMentioned);
 }
 
 /** `before` once the question that showed `shown` is over: without those that an agent opened and nobody touched. */

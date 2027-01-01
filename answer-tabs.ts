@@ -17,7 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { chord, type GenerationHooks, type ToolHooks } from "@earendil-works/pi-roam/v1/worker";
-import type { Tab } from "./arrangement.ts";
+import { staysClosed, type Tab } from "./arrangement.ts";
 import { Chat, type Named } from "./contract.ts";
 import { type Nameable, namedIn, picturesIn, saysItIsOpen } from "./named.ts";
 import { lookedAtFiles } from "./named-files.ts";
@@ -153,10 +153,16 @@ export class AnswerTabs {
 			const which = troubles.map(({ id, trouble }) => `${id}: ${trouble}`).join(" ");
 			return `Your answer doesn't stand yet: it points the person to something that can't be opened. ${which} Put that right, or say plainly that they can't see it. Then give your whole answer again; say nothing of this note.`;
 		}
-		if (this.#hasOpened || spoken.length > 0 || !saysItIsOpen(text)) return undefined;
-		// It may speak of one of those that are open: which, can't be told.
+		if (this.#hasOpened || !saysItIsOpen(text)) return undefined;
 		const chat = await ctx.get(Chat, { session: this.#session });
-		if (chat.arrangement.value.tabs.length > 0) return undefined;
+		const now = chat.arrangement.value;
+		const closed = spoken.filter(({ kept, isMentioned }) => staysClosed(now, kept.id, isMentioned));
+		if (closed.length > 0) {
+			const which = closed.map(({ tab }) => `"${tab}"`).join(", ");
+			return `Your answer doesn't stand yet: it says that something is open which isn't: ${which}. Its tab was closed, by the person or because the question it was shown for is over. Say nothing of it being open, or open it first if they still need it. Then give your whole answer again; say nothing of this note.`;
+		}
+		// It may speak of one of those that are open: which, can't be told.
+		if (spoken.length > 0 || now.tabs.length > 0) return undefined;
 		return (
 			"Your answer doesn't stand yet: it says that something is open or shown beside this chat, but nothing is, as far " +
 			"as can be told. Name it exactly as it is called, and it opens by itself as a tab beside this chat; or open it " +

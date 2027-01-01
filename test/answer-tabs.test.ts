@@ -170,19 +170,21 @@ describe("once a question is over", () => {
 		const chat = await roam.chat([
 			ask,
 			withdraws,
-			says([], "You liked the Look board."),
+			says([], "You liked it, so the Look board stays open beside this chat.", "You liked the Look board."),
 			says(["Look board"], "The Look board has a new row."),
 		]);
 		await chat.show();
 		await chat.next();
 		await page.settled(chat.view("Look board"));
-		await chat.next();
-		await page.wait(`${ALL_TABS}.length === 0`);
 
+		// The question's end wakes the agent by itself.
 		await chat.next();
+		await page.wait(`document.body.textContent.includes("You liked the Look board. Step 3")`);
 		await pause();
 		assert.deepEqual(await tabNames(), []);
+
 		await chat.next();
+		assert.match(chat.transcript(), /doesn't stand yet: it says that something is open/);
 		await page.settled(chat.view("Look board"));
 	});
 
