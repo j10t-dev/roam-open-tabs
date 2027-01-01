@@ -1,31 +1,20 @@
 // The layout Roam draws around each chat, passed on as it is, so that its tabs can be seen whatever is in front, and one
 // shown in its panel with Roam's own edit, which takes neither the cursor nor a step of the browser's Back.
 
-import { contribute, type FacetHost, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { Components, componentOf } from "@earendil-works/pi-roam/v1/web";
+import type { FacetHost, PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
 import { useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
-import type { ComponentToken } from "@earendil-works/pi-roam/v1/web/kit";
 import { groupsOf, PaneLayout, type PaneLayoutProps, panesOf } from "@earendil-works/pi-roam/v1/web/layout";
 import { type ComponentType, useEffect } from "react";
 import { tellChatTabs } from "./chat-tabs.ts";
 import { openTabsPlugin } from "./plugin.ts";
+import { wrapComponent } from "./wrap-component.ts";
 
 /** The chat's own pane, which Roam never closes. */
 const CHAT = "transcript";
 
-/** Ours, with Roam's own inside: after an update of this plugin the one before is still what the registry has. */
-type Layout = ComponentType<PaneLayoutProps> & { readonly drawsWith?: ComponentType<PaneLayoutProps> };
-
-/** Draws Roam's own layout in ours on every page. Without one to draw, all stays as it is. */
+/** Draws Roam's own layout in ours on every page. */
 export function wrapLayout(host: FacetHost<PiRoamPrincipal>): void {
-	contribute(host, openTabsPlugin.id("area-layout"), (self) => {
-		const token: ComponentToken<PaneLayoutProps> = PaneLayout;
-		// Cast: the registry keeps a component under its token's name, with the token's props.
-		const found = self.registry(Components).value.get(token.name)?.value.component as Layout | undefined;
-		if (found === undefined) return;
-		const ours = Object.assign(layoutOver(found.drawsWith ?? found), { drawsWith: found.drawsWith ?? found });
-		self.contribute(Components, [componentOf(PaneLayout, ours, { replaces: true })]);
-	});
+	wrapComponent(host, openTabsPlugin.id("area-layout"), PaneLayout, layoutOver);
 }
 
 function layoutOver(RoamsOwn: ComponentType<PaneLayoutProps>): ComponentType<PaneLayoutProps> {
