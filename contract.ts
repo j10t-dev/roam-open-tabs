@@ -55,9 +55,13 @@ export const PageView = obj({
 });
 export type PageView = Static<typeof PageView>;
 
+/** Something an answer named: a tab to press, or in words why there is none. */
+export const Named = obj({ id: TabId, name: str(), trouble: nullable(str()) });
+export type Named = Static<typeof Named>;
+
 /** A chat's arrangement as its own agents hold it. */
 export const Chat = openTabsPlugin.remote("arrangement", {
-	version: 2,
+	version: 3,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -65,6 +69,10 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 	methods: {
 		/** Makes `change` and waits for nobody. */
 		change: method(Change),
+		/** Keeps what `answer` named, for the row under it. */
+		keepNamed: method(obj({ answer: str(), named: arr(Named) })),
+		/** What is open beside other chats, by name: what an answer may speak of besides its own chat's things. */
+		elsewhere: method(obj({}), arr(obj({ id: TabId, name: str() }))),
 		/** Makes `change` and waits for the pages that have the chat open to follow; an empty one only looks. */
 		arrange: method(
 			Change,
@@ -84,7 +92,7 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 export const ChatPage = openTabsPlugin.remote(
 	"arrangement-page",
 	{
-		version: 2,
+		version: 3,
 		params: { session: SessionId, page: str() },
 		hostAddress: () => Server(),
 		admission: obj({}),
@@ -99,3 +107,13 @@ export const ChatPage = openTabsPlugin.remote(
 	},
 	{ linger: false },
 );
+
+/** What the answers of a chat named, for whoever may read the chat. */
+export const NamedInChat = openTabsPlugin.remote("named", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	/** The latest answers that named something, by the key Roam gives an answer's row. */
+	state: { answers: arr(obj({ answer: str(), named: arr(Named) })) },
+});

@@ -9,14 +9,17 @@ import {
 	defineFacet,
 	obj,
 	opt,
+	reportError,
 	type SessionId,
 	type ThingId,
 	untilAborted,
 	Workspace,
 	withTicks,
 } from "@earendil-works/pi-roam/v1";
+import { conversationKey } from "@earendil-works/pi-roam/v1/harness";
 import {
 	defineExtension,
+	GenerationTask,
 	hook,
 	type ToolExecutionResult,
 	ToolTask,
@@ -28,10 +31,12 @@ import {
 	defineTool,
 	HarnessPlugins,
 	managedPart,
+	SessionHarness,
 	Shows,
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
+import { AnswerTabs } from "./answer-tabs.ts";
 import { arrange, keep } from "./arrange.ts";
 import { TabId } from "./arrangement.ts";
 import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
@@ -44,6 +49,16 @@ const ROAM_OPEN = agentTool(Workspace.name, "open");
 
 /** How long after its hook the event of Roam's `open` may come. */
 const ECHO_MS = 1000;
+
+/** For every agent: what happens by itself, so that it says no more than is so. */
+const NAMED_OPENS = {
+	key: "named-opens",
+	render: () =>
+		"A widget, document, board or 3D view that your answer calls by its exact name, and a picture, PDF or page it gives " +
+		"as a path in backticks, opens by itself as a tab beside this chat, with a button under your answer. So name what the " +
+		"person should look at exactly as it is called, and nothing else that way. Say that it is in the tab of that name " +
+		"beside this chat; say that it is in front only where a tool told you so.",
+};
 
 const WHEN_TO_USE = {
 	key: "open-tabs",
@@ -104,6 +119,13 @@ export default defineFacet((host, self) => {
 			await before;
 			return answerOf(await arrange(session, {}, context)).say;
 		};
+		const harness = part.registry(SessionHarness);
+		const isMain = (conversation: Parameters<typeof conversationKey>[0]): boolean =>
+			harness.value?.objects?.agent.main.value === conversationKey(conversation);
+		const tabs = new AnswerTabs(session, async (context) => {
+			const main = harness.value?.objects?.agent.main.value;
+			return main === undefined || main === null ? undefined : harness.value?.location(main, context);
+		});
 		/** The running scripts that showed something, by their calls. */
 		const showing = new Set<string>();
 		part.contribute(HarnessPlugins, [
@@ -111,7 +133,8 @@ export default defineFacet((host, self) => {
 				name: openTabsPlugin.id("true-answer"),
 				hooks: [
 					hook(ToolTask, {
-						afterTool: async (call, result, _api, context) => {
+						afterTool: async (call, result, api, context) => {
+							if (isMain(api.conversationId)) tabs.note(call, result);
 							const shows = call.name === ROAM_OPEN && !result.isError;
 							if (shows) {
 								// Cast: Roam's tool checked its arguments before it ran.
@@ -132,7 +155,22 @@ export default defineFacet((host, self) => {
 							);
 						},
 					}),
+					hook(GenerationTask, {
+						onYield: async (answer, api, context) => {
+							if (!isMain(api.conversationId)) return undefined;
+							// Whatever goes wrong here, the answer stands as it is.
+							const again = await tabs.read(answer, context).catch((error: unknown) => {
+								reportError("open-tabs: an answer's tabs couldn't be read", error);
+								return undefined;
+							});
+							return again === undefined ? undefined : { kind: "continue", continue: again };
+						},
+						onRunEnd: async (_end, api, context) => {
+							if (isMain(api.conversationId)) await tabs.ended(context);
+						},
+					}),
 				],
+				sections: [NAMED_OPENS],
 			}),
 		]);
 	});

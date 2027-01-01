@@ -13,6 +13,7 @@ import {
 	evolveTable,
 	type FacetHost,
 	int,
+	type JsonValue,
 	json,
 	map,
 	method,
@@ -31,8 +32,8 @@ import {
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
-import { Arrangement, Change, changed, UNKNOWN } from "./arrangement.ts";
-import { Chat, ChatPage, PageView, type Stays } from "./contract.ts";
+import { Arrangement, Change, changed, TabId, UNKNOWN } from "./arrangement.ts";
+import { Chat, ChatPage, Named, NamedInChat, PageView, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
@@ -52,22 +53,50 @@ export const ArrangementsV1 = openTabsPlugin.table("chats", {
 	key: ["session"],
 });
 
-const Arrangements = evolveTable(ArrangementsV1, (table) =>
+/** Version 2 knew what was closed, not by whom, nor who put the front one there. */
+const ArrangementV2 = obj({
+	revision: int({ min: 0 }),
+	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
+	front: nullable(str({ min: 1 })),
+	closed: arr(str({ min: 1 })),
+});
+
+export const ArrangementsV2 = evolveTable(ArrangementsV1, (table) =>
+	table.json("arrangement", json(ArrangementV2, { version: 2, migrate: toV2 })),
+);
+
+const Arrangements = evolveTable(ArrangementsV2, (table) =>
 	table.json(
 		"arrangement",
 		json(Arrangement, {
-			version: 2,
-			migrate: (stored) => {
-				// Cast: version 1 stored it, checked against its schema.
-				const { joined: _, ...kept } = stored as Static<typeof ArrangementV1>;
-				return { ...kept, closed: [] };
-			},
+			version: 3,
+			// Who chose the front one isn't known: it stays where it is, as if the person had.
+			migrate: (stored) => ({ ...toV2(stored), frontBy: "person" as const, dismissed: [] }),
 		}),
 	),
 );
 
+function toV2(stored: JsonValue): Static<typeof ArrangementV2> {
+	// Cast: version 1 or 2 stored it, checked against its schema.
+	const { joined: _, ...kept } = stored as Static<typeof ArrangementV2> & { readonly joined?: boolean };
+	return { ...kept, closed: kept.closed ?? [] };
+}
+
+/** What each answer named. */
+const Answers = openTabsPlugin.table("answers", {
+	version: 1,
+	columns: { session: SessionId, answer: str(), at: int(), named: json(arr(Named), { version: 1 }) },
+	key: ["session", "answer"],
+	indexes: { by_time: ["session", "at"] },
+});
+/** How many of a chat's latest answers keep their row of tabs. */
+const ANSWERS_MAX = 200;
+/** How many chats' tabs are looked through for a name. */
+const CHATS_MAX = 500;
+
 const Row = obj({ session: SessionId, arrangement: Arrangement });
 const OfChat = obj({ session: SessionId });
+const AnswerRow = obj({ answer: str(), named: arr(Named) });
 
 /** The stored arrangements. It asks nobody who they are: `Chat` and `ChatPage` admit whoever changes one. */
 export const ArrangementStore = openTabsPlugin.local("store", {
@@ -75,6 +104,9 @@ export const ArrangementStore = openTabsPlugin.local("store", {
 	params: {},
 	members: {
 		of: queries(Row, { chat: OfChat }),
+		answers: queries(AnswerRow, { chat: OfChat }),
+		keepNamed: method(obj({ session: SessionId, answer: str(), named: arr(Named) })),
+		elsewhere: method(OfChat, arr(obj({ id: TabId, name: str() }))),
 		change: method(obj({ session: SessionId, change: Change }), obj({ before: Arrangement, after: Arrangement })),
 		forget: method(OfChat),
 	},
@@ -91,6 +123,7 @@ const ShownViews = openTabsPlugin.local("shown-views", {
 export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(ArrangementStore, (_params, self) => {
 		const table = self.table(Arrangements);
+		const answers = self.table(Answers);
 		const update = (
 			session: SessionId,
 			next: (before: Arrangement) => Arrangement,
@@ -112,9 +145,36 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 				},
 			),
 			change: ({ session, change }, ctx) => update(session, (before) => changed(before, change), ctx),
+			answers: self.queries(
+				answers,
+				{ map: ({ answer, named }) => ({ answer, named }), reads: ["answer", "named"] },
+				{
+					chat: ({ session }: { session: SessionId }) =>
+						query(Answers)
+							.where((row) => eq(row.session, session))
+							.orderBy((row) => row.at, "desc"),
+				},
+			),
+			keepNamed: ({ session, answer, named }, ctx) =>
+				self.tx((tx) => {
+					tx.put(answers, { session, answer, at: Date.now(), named });
+					return null;
+				}, ctx),
+			elsewhere: ({ session }, ctx) =>
+				self.tx(async (tx) => {
+					const chats = await tx.page(
+						table,
+						query(Arrangements).orderBy((row) => row.session, "desc"),
+						CHATS_MAX,
+					);
+					return chats.items
+						.filter((chat) => chat.session !== session)
+						.flatMap(({ arrangement }) => arrangement.tabs.map(({ id, name }) => ({ id, name })));
+				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx((tx) => {
 					tx.delete(table, { session });
+					tx.deleteWhere(answers, (row) => eq(row.session, session));
 					return null;
 				}, ctx),
 		};
@@ -159,6 +219,8 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 					await store.change({ session, change }, ctx);
 					return null;
 				},
+				keepNamed: async (kept, ctx) => store.keepNamed({ session, ...kept }, ctx),
+				elsewhere: (_nothing, ctx) => store.elsewhere({ session }, ctx),
 				arrange: async (change, ctx) => {
 					const now = arrangementIn(stored.value);
 					const kept = (change.close ?? []).flatMap((id): { id: string; why: Stays }[] => {
@@ -225,6 +287,23 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 				const { answer } = self.get(SessionAccess, { session, callerKey: callerKey(principal) });
 				return self.derive([answer], ([given]) =>
 					given?.ticks.includes("send") === true ? allow({}) : deny("open-tabs: you may not write in this chat"),
+				);
+			},
+		},
+	);
+
+	host.serve(
+		NamedInChat,
+		({ session }, _principal, _admitted, self) => {
+			const rows = self.liveQuery(self.get(ArrangementStore, {}).answers.chat, { session }, { first: ANSWERS_MAX });
+			return { answers: self.derive([rows], ([now]) => [...now.rows]) };
+		},
+		{
+			admit: ({ session }, principal, self) => {
+				if (principal.kind !== "person") return constant(deny("open-tabs: an answer's tabs are for a page"));
+				const { answer } = self.get(SessionAccess, { session, callerKey: callerKey(principal) });
+				return self.derive([answer], ([given]) =>
+					given?.ticks.includes("read") === true ? allow({}) : deny("open-tabs: you may not read this chat"),
 				);
 			},
 		},

@@ -1,48 +1,61 @@
 // What a change does to what is open beside a chat.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type Arrangement, changed, UNKNOWN } from "../arrangement.ts";
+import { type Arrangement, type Change, changed, UNKNOWN } from "../arrangement.ts";
 
 const OLD = { id: "old", name: "Old", by: "agent" } as const;
 const NEW = { id: "new", name: "New", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
-const SHOWN: Arrangement = { revision: 4, tabs: [OLD, NOTES, NEW], front: "new", closed: [] };
+const SHOWN: Arrangement = {
+	revision: 4,
+	tabs: [OLD, NOTES, NEW],
+	front: "new",
+	frontBy: "agent",
+	closed: [],
+	dismissed: [],
+};
 
 describe("changing what is open", () => {
 	it("GIVEN nothing known yet WHEN two tabs are opened THEN they stand in order, the last one in front", () => {
-		assert.deepEqual(changed(UNKNOWN, { open: [OLD, NEW] }), {
+		assert.deepEqual(changed(UNKNOWN, { by: "agent", open: [OLD, NEW] }), {
 			revision: 1,
 			tabs: [OLD, NEW],
 			front: "new",
+			frontBy: "agent",
 			closed: [],
+			dismissed: [],
 		});
 	});
 
 	it("GIVEN the front tab WHEN it is closed THEN the last one left is in front", () => {
-		assert.deepEqual(changed(SHOWN, { close: ["new"] }), {
+		assert.deepEqual(changed(SHOWN, { by: "agent", close: ["new"] }), {
 			revision: 5,
 			tabs: [OLD, NOTES],
 			front: "notes",
+			frontBy: "agent",
 			closed: ["new"],
+			dismissed: [],
 		});
 	});
 
 	it("GIVEN a tab behind WHEN it is brought forward THEN the order stays", () => {
-		assert.deepEqual(changed(SHOWN, { front: "old" }), { ...SHOWN, revision: 5, front: "old" });
+		assert.deepEqual(changed(SHOWN, { by: "agent", front: "old" }), { ...SHOWN, revision: 5, front: "old" });
 	});
 
 	it("GIVEN a front tab WHEN another is opened behind it THEN it stays in front", () => {
 		const plate = { id: "plate", name: "Plate", by: "agent" } as const;
-		assert.deepEqual(changed(SHOWN, { open: [plate], front: null }), {
+		assert.deepEqual(changed(SHOWN, { by: "agent", open: [plate], front: null }), {
 			revision: 5,
 			tabs: [OLD, NOTES, NEW, plate],
 			front: "new",
+			frontBy: "agent",
 			closed: [],
+			dismissed: [],
 		});
 	});
 
 	it("GIVEN a person's tab WHEN it is opened again by an agent THEN it is still theirs, in its place", () => {
-		assert.deepEqual(changed(SHOWN, { open: [{ ...NOTES, by: "agent" }] }), {
+		assert.deepEqual(changed(SHOWN, { by: "agent", open: [{ ...NOTES, by: "agent" }] }), {
 			...SHOWN,
 			revision: 5,
 			front: "notes",
@@ -50,19 +63,53 @@ describe("changing what is open", () => {
 	});
 
 	it("GIVEN a change that changes nothing WHEN it is made THEN it is the same arrangement", () => {
-		assert.equal(changed(SHOWN, { open: [NEW], front: "new" }), SHOWN);
+		assert.equal(changed(SHOWN, { by: "agent", open: [NEW], front: "new" }), SHOWN);
 	});
 
 	it("GIVEN a tab only some other device may have WHEN it is closed THEN that is remembered, until it is opened again", () => {
-		const closed = changed(SHOWN, { close: ["elsewhere"] });
+		const closed = changed(SHOWN, { by: "agent", close: ["elsewhere"] });
 		assert.deepEqual(closed, { ...SHOWN, revision: 5, closed: ["elsewhere"] });
-		assert.equal(changed(closed, { close: ["elsewhere"] }), closed);
+		assert.equal(changed(closed, { by: "agent", close: ["elsewhere"] }), closed);
 
-		const again = changed(closed, { open: [{ id: "elsewhere", name: "Elsewhere", by: "person" }] });
+		const again = changed(closed, { by: "agent", open: [{ id: "elsewhere", name: "Elsewhere", by: "person" }] });
 		assert.deepEqual(again.closed, []);
 	});
 
+	describe("by itself", () => {
+		const board = { id: "board", name: "Board", by: "agent" } as const;
+		const itself: Change = { open: [board], front: "board", by: "itself" };
+
+		it("GIVEN the agent's own tab in front WHEN one opens by itself THEN that comes to the front", () => {
+			assert.equal(changed(SHOWN, itself).front, "board");
+			assert.equal(changed(UNKNOWN, itself).front, "board");
+		});
+
+		it("GIVEN a tab the person chose WHEN one opens by itself THEN it stands beside it", () => {
+			const chosen = changed(SHOWN, { front: "old", by: "person" });
+			const after = changed(chosen, itself);
+			assert.deepEqual([after.front, after.frontBy, after.tabs.at(-1)], ["old", "person", board]);
+		});
+
+		it("GIVEN the person has gone to the agent's tab WHEN one opens by itself THEN theirs stays", () => {
+			assert.equal(changed(changed(SHOWN, { front: "new", by: "person" }), itself).front, "new");
+		});
+
+		it("GIVEN a tab the person closed WHEN it is named again THEN it stays closed, until somebody opens it", () => {
+			const closed = changed(changed(SHOWN, itself), { close: ["board"], by: "person" });
+			assert.equal(changed(closed, itself), closed);
+			const again = changed(closed, { ...itself, by: "agent" });
+			assert.deepEqual([again.front, again.dismissed], ["board", []]);
+		});
+
+		it("GIVEN a tab an agent closed WHEN it is named later THEN it opens", () => {
+			assert.equal(
+				changed(changed(SHOWN, { close: ["old"], by: "agent" }), { open: [OLD], by: "itself" }).front,
+				"old",
+			);
+		});
+	});
+
 	it("GIVEN a tab that is not open WHEN it is brought forward THEN nothing changes", () => {
-		assert.equal(changed(SHOWN, { front: "gone" }), SHOWN);
+		assert.equal(changed(SHOWN, { by: "agent", front: "gone" }), SHOWN);
 	});
 });

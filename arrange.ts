@@ -4,6 +4,7 @@ import {
 	type Context,
 	type Ctx,
 	forbidden,
+	type KindName,
 	Locate,
 	NOT_ASKED,
 	type PiRoamPrincipal,
@@ -44,6 +45,7 @@ export function arrange(session: SessionId, { open = [], close, front }: Asked, 
 					...(tabs.length === 0 ? {} : { open: tabs }),
 					...(close === undefined ? {} : { close: [...close] }),
 					...(front === undefined ? {} : { front }),
+					by: "agent",
 				},
 				ctx,
 			);
@@ -62,7 +64,10 @@ export function arrange(session: SessionId, { open = [], close, front }: Asked, 
 export function keep(session: SessionId, thing: ThingId, context: Context): Promise<void> {
 	return chord(
 		async (ctx) => {
-			await (await ctx.get(Chat, { session })).change({ open: [await tabOf(thing, session, ctx)] }, ctx);
+			await (await ctx.get(Chat, { session })).change(
+				{ open: [await tabOf(thing, session, ctx)], by: "agent" },
+				ctx,
+			);
 		},
 		withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
 	);
@@ -70,11 +75,22 @@ export function keep(session: SessionId, thing: ThingId, context: Context): Prom
 
 /** The tab of `thing` under its name; refused when the session's agents can't reach it. */
 async function tabOf(thing: ThingId, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<Tab> {
-	const home = (await ctx.get(ThingPlace, { thing }).catch(() => undefined))?.workspace.value;
-	const name = (await nameFrom(session, thing, ctx)) ?? (home && (await nameFrom(home, thing, ctx)));
-	if (name === undefined) throw forbidden(`open-tabs: ${thing} is no thing you can reach, and no tab that is open`);
-	return { id: thing, name, by: "agent" };
+	const found = await thingOf(thing, session, ctx);
+	if (found === undefined) throw forbidden(`open-tabs: ${thing} is no thing you can reach, and no tab that is open`);
+	return { id: thing, name: found.name, by: "agent" };
 }
+
+/** `thing`'s name and kind as `session`'s agents see it; none where they can't reach it. */
+export async function thingOf(
+	thing: ThingId,
+	session: SessionId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<Found | undefined> {
+	const home = (await ctx.get(ThingPlace, { thing }).catch(() => undefined))?.workspace.value;
+	return (await seenFrom(session, thing, ctx)) ?? (home && (await seenFrom(home, thing, ctx)));
+}
+
+type Found = { readonly name: string; readonly kind: KindName };
 
 /** What agents call `tab`: its thing's name as it is now, and no name of one they can't reach. */
 async function nameNow({ id, name }: Tab, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
@@ -83,14 +99,10 @@ async function nameNow({ id, name }: Tab, session: SessionId, ctx: Ctx<PiRoamPri
 	return thing?.name ?? "something you can't reach";
 }
 
-/** `thing`'s name as the agents see it from `workspace`; none where they aren't let in on it. */
-async function nameFrom(
-	workspace: WorkspaceId,
-	thing: ThingId,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<string | undefined> {
+/** `thing` as the agents see it from `workspace`; none where they aren't let in on it. */
+async function seenFrom(workspace: WorkspaceId, thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<Found | undefined> {
 	const found = await ctx.get(Locate, { ...NOT_ASKED, workspace, thing }).catch(() => undefined);
 	const at = found?.located.value;
 	if (at?.kind !== "ready" || (at.placement !== "here" && at.placement !== "above") || !at.row.letIn) return undefined;
-	return at.row.name;
+	return { name: at.row.name, kind: at.row.kind };
 }

@@ -1,18 +1,21 @@
 // The page's part: what answers the agent from each open chat, and the tools' switches in Settings.
 
 import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
-import { CheckRow, CloseIcon, plugin } from "@earendil-works/pi-roam/v1/web";
+import { CheckRow, CloseIcon, Components, componentOf, plugin } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
-import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { AnswerFoot, composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
+import { wrapLayout } from "./area-layout.tsx";
 import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
 import { FollowArrangement, TellTabs } from "./follow-chat.tsx";
 import { messages } from "./messages.ts";
+import { FootWithTabs } from "./named-row.tsx";
 import { openTabsPlugin } from "./plugin.ts";
 
-export default defineFacet((_host, self) => {
+export default defineFacet((host, self) => {
 	self.contribute(Translations, messages.translations);
-	// Neither draws anything. Roam keeps a side entry's commands beside the chat whatever tab is in front, and tells
-	// the tabs only inside it, where the row under the message box is the one slot a phone never folds away.
+	wrapLayout(host);
+	// Neither draws anything. Roam keeps a side entry's commands beside the chat whatever tab is in front. On a phone it
+	// tells the tabs only inside the chat, where the row under the message box is the one slot it never folds away.
 	self.contribute(SessionParts, [
 		sidePart({
 			token: plugin(openTabsPlugin.name).sidePart<undefined>("follow"),
@@ -24,6 +27,7 @@ export default defineFacet((_host, self) => {
 		}),
 	]);
 	composerPart(self, { slot: "below", part: openTabsPlugin.id("tell-tabs"), component: TellTabs });
+	self.contribute(Components, [componentOf(AnswerFoot, FootWithTabs, { replaces: true })]);
 	switchesPage(self, OpenTabsToolsKind, {
 		makeRow: CheckRow,
 		title: messages.message("title"),

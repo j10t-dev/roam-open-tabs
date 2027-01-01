@@ -1,0 +1,8 @@
+/* The tabs an answer named, between its words and the row of Copy and its time. */
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--semantic-dimension-space-gap-small);
+	margin-block: var(--semantic-dimension-space-gap-small);
+}

@@ -6,7 +6,14 @@ import type { PageView } from "../contract.ts";
 import { Follower, type Here, type Page } from "../follower.ts";
 
 const tab = (id: string, by: "agent" | "person" = "agent") => ({ id, name: id, by });
-const SHOWN: Arrangement = { revision: 3, tabs: [tab("guide"), tab("plate")], front: "plate", closed: [] };
+const SHOWN: Arrangement = {
+	revision: 3,
+	tabs: [tab("guide"), tab("plate")],
+	front: "plate",
+	frontBy: "agent",
+	closed: [],
+	dismissed: [],
+};
 
 /** A page of tabs: the last one opened is the one in front, as on Roam's while the person is at the chat. */
 class TestPage implements Page {
@@ -37,6 +44,10 @@ class TestPage implements Page {
 	close = (ids: readonly string[]): void => {
 		this.tabs = this.tabs.filter(({ id }) => !ids.includes(id));
 		if (this.front !== undefined && ids.includes(this.front)) this.front = this.tabs.at(-1)?.id;
+	};
+	reveal = (id: string): boolean => {
+		this.front = id;
+		return true;
 	};
 	change = async (change: Change): Promise<number> => {
 		if (this.isCutOff) throw new Error("the link dropped");
@@ -172,7 +183,7 @@ describe("a page that follows", () => {
 		await page.settle();
 
 		assert.deepEqual(page.server.tabs.at(-1), { id: "notes", name: "notes", by: "person" });
-		page.server = changed(page.server, { close: ["guide"] });
+		page.server = changed(page.server, { by: "agent", close: ["guide"] });
 		await page.settle();
 		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["notes", "plate"]);
 	});
@@ -182,7 +193,7 @@ describe("a page that follows", () => {
 		await page.settle();
 		page.away = ["side:list"];
 		await page.settle();
-		page.server = changed(page.server, { close: ["guide"] });
+		page.server = changed(page.server, { by: "agent", close: ["guide"] });
 		await page.settle();
 		page.away = [];
 		await page.settle();
@@ -201,7 +212,7 @@ describe("a page that follows", () => {
 		page.away = ["side:list"];
 		page.front = "plate";
 		await page.settle();
-		page.server = changed(page.server, { close: ["side:list"] });
+		page.server = changed(page.server, { by: "agent", close: ["side:list"] });
 		await page.settle();
 		page.away = [];
 		await page.settle();
@@ -227,9 +238,9 @@ describe("a page that follows", () => {
 		page.press("side:file");
 		await page.settle();
 		page.at = undefined;
-		page.server = changed(page.server, { open: [tab("new")] });
+		page.server = changed(page.server, { by: "agent", open: [tab("new")] });
 		await page.settle();
-		page.server = changed(page.server, { front: "side:file" });
+		page.server = changed(page.server, { by: "agent", front: "side:file" });
 
 		await page.settle();
 
@@ -259,6 +270,33 @@ describe("a page that follows", () => {
 
 		assert.ok(page.told.length > before);
 		assert.deepEqual(page.told.at(-1), page.told[before - 1]);
+	});
+
+	it("GIVEN a tab the person has gone to WHEN something named opens by itself THEN theirs stays in front, and the new one is unseen", async () => {
+		page.press("guide");
+		await page.settle();
+		page.at = undefined;
+		page.server = changed(page.server, { open: [tab("board")], by: "itself" });
+		await page.settle();
+
+		assert.deepEqual([page.front, page.server.front], ["guide", "guide"]);
+		assert.equal(page.tabs.find(({ id }) => id === "board")?.unseen, true);
+	});
+
+	it("GIVEN only what agents put there WHEN something named opens by itself THEN it is in front", async () => {
+		page.server = changed(page.server, { open: [tab("board")], by: "itself" });
+		await page.settle();
+
+		assert.equal(page.front, "board");
+	});
+
+	it("GIVEN a tab the person closed WHEN it is named again THEN it doesn't come back", async () => {
+		page.close(["guide"]);
+		await page.settle();
+		page.server = changed(page.server, { open: [tab("guide")], by: "itself" });
+		await page.settle();
+
+		assert.ok(!page.tabs.some(({ id }) => id === "guide"));
 	});
 
 	it("GIVEN nothing changed WHEN it looks again and again THEN it changes nothing", async () => {

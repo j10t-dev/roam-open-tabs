@@ -26,6 +26,8 @@ export type Page = {
 	/** Opens tab `id`, or goes to it where it is open; without `focus`, never moving where the person is. */
 	open(id: string, options: { readonly focus: boolean }): void;
 	close(ids: readonly string[]): void;
+	/** Shows open tab `id` in its panel, without moving where the person is. Answers whether this page can. */
+	reveal(id: string): boolean;
 	/** Answers the revision it made; rejects when it didn't arrive. */
 	change(change: Change): Promise<number>;
 	/** Rejects when it didn't arrive. */
@@ -89,6 +91,12 @@ export class Follower {
 			return;
 		}
 
+		if (here.at !== undefined && here.at === arrangement.front && arrangement.frontBy === "agent") {
+			// They have gone to what an agent put there: now it is theirs, and nothing covers it by itself.
+			this.#send({ front: here.at, by: "person" }, this.#known);
+			return;
+		}
+
 		const came = arrangement.revision === this.#followed ? "nothing" : this.#follow(arrangement, here);
 		if (came !== "waits") this.#followed = arrangement.revision;
 		if (came === "changes" || (came === "nothing" && this.#bringsForward(arrangement, here))) {
@@ -99,7 +107,7 @@ export class Follower {
 		const gone = this.#kept.filter((id) => !arrangement.tabs.some((tab) => tab.id === id));
 		const open = here.tabs.filter(({ id }) => gone.includes(id)).map(({ id, name }) => tab(id, name, "agent"));
 		if (open.length > 0) {
-			this.#send({ open, front: null }, this.#known, (revision) => {
+			this.#send({ open, front: null, by: "agent" }, this.#known, (revision) => {
 				this.#keptAt = revision;
 			});
 			return;
@@ -132,7 +140,8 @@ export class Follower {
 		// A page left at a tab comes back to it too: then what an agent put in front since goes first.
 		const at = here.at !== undefined && here.at !== front && (!isNews || open.some(({ id }) => id === here.at));
 		if (open.length === 0 && !at) return undefined;
-		return { open, front: at ? here.at : revision === 0 ? (here.visible[0] ?? null) : null };
+		if (at) return { open, front: here.at ?? null, by: "person" };
+		return { open, front: revision === 0 ? (here.visible[0] ?? null) : null, by: "agent" };
 	}
 
 	/** What somebody did here since `known`. */
@@ -145,7 +154,8 @@ export class Follower {
 		const front = this.#frontOf(here);
 		const moved = front !== known.front && front !== null;
 		if (open.length === 0 && close.length === 0 && !moved) return undefined;
-		return { open, close, front: moved ? front : null };
+		const isTheirs = close.length > 0 || (moved && front === here.at);
+		return { open, close, front: moved ? front : null, by: isTheirs ? "person" : "agent" };
 	}
 
 	/** Closes and opens here what `arrangement` says; `waits` where that would cover what the person wrote. */
@@ -165,6 +175,10 @@ export class Follower {
 		// The front one last: at the chat, each tab that opens comes before the others.
 		const opening = [...missing.filter((id) => id !== front), ...missing.filter((id) => id === front)];
 		for (const id of opening) this.#page.open(id, { focus: false });
+		// What could be seen stays in sight, before it is ever drawn otherwise: the new tabs wait behind it, marked as new.
+		if (front === null || !missing.includes(front)) {
+			for (const id of here.visible) if (missing.length > 0 && left.includes(id)) this.#page.reveal(id);
+		}
 		this.#known = { ids: [...left, ...missing], front: this.#known.front };
 		return closing.length + missing.length > 0 ? "changes" : "nothing";
 	}
@@ -176,13 +190,8 @@ export class Follower {
 		if (front === null || here.phone || here.visible.includes(front)) return false;
 		if (!idsOf(here).includes(front) || !this.#page.canOpen(front)) return false;
 		if (here.visible.some((id) => here.isWrittenIn(id))) return false;
-		if (here.at !== undefined) this.#page.open(front, { focus: true });
-		else {
-			if (here.isWrittenIn(front)) return false;
-			// Roam brings an open tab forward only together with the cursor; a new one comes to the front without it.
-			this.#page.close([front]);
-			this.#page.open(front, { focus: false });
-		}
+		if (here.at === undefined) return this.#page.reveal(front);
+		this.#page.open(front, { focus: true });
 		return true;
 	}
 

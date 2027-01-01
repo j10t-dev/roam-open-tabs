@@ -14,11 +14,15 @@ export const Arrangement = obj({
 	revision: int({ min: 0 }),
 	tabs: arr(Tab),
 	front: nullable(TabId),
+	/** Who put that one in front. What a person chose or has gone to, nothing that opens by itself covers. */
+	frontBy: oneOf("agent", "person"),
 	/**
 	 * What was closed, the latest last: a device that still has one of these closes it too. Any other tab a device
 	 * brings is added, as nobody closed it.
 	 */
 	closed: arr(TabId),
+	/** Those of `closed` a person closed by hand: they don't open again by themselves. */
+	dismissed: arr(TabId),
 });
 export type Arrangement = Static<typeof Arrangement>;
 
@@ -26,27 +30,66 @@ export type Arrangement = Static<typeof Arrangement>;
 const CLOSED_MAX = 500;
 
 /** A chat no page has shown and no agent has arranged yet. */
-export const UNKNOWN: Arrangement = { revision: 0, tabs: [], front: null, closed: [] };
+export const UNKNOWN: Arrangement = {
+	revision: 0,
+	tabs: [],
+	front: null,
+	frontBy: "agent",
+	closed: [],
+	dismissed: [],
+};
 
 /** A change to an arrangement. Without `front`, the last of `open` comes to the front; `null` leaves it as it was. */
-export const Change = obj({ open: opt(arr(Tab)), close: opt(arr(TabId)), front: opt(nullable(TabId)) });
+export const Change = obj({
+	open: opt(arr(Tab)),
+	close: opt(arr(TabId)),
+	front: opt(nullable(TabId)),
+	/**
+	 * Who does it: an `agent`, a `person` by hand, or nobody (`itself`), as what an answer names opens. Nothing of the
+	 * last kind covers what a person chose, or brings back what they closed.
+	 */
+	by: oneOf("agent", "person", "itself"),
+});
 export type Change = Static<typeof Change>;
 
 /** `before` after `change`; `before` itself where that changes nothing. */
-export function changed(before: Arrangement, { open = [], close = [], front }: Change): Arrangement {
+export function changed(before: Arrangement, { open: asked = [], close = [], front, by }: Change): Arrangement {
+	const open = by === "itself" ? asked.filter(({ id }) => !before.dismissed.includes(id)) : asked;
 	const left = before.tabs.filter(({ id }) => !close.includes(id));
 	const added = open.filter(
 		({ id }, at) => !left.some((tab) => tab.id === id) && open.findIndex((tab) => tab.id === id) === at,
 	);
 	const tabs = [...left, ...added];
 	const isOpen = (id: string | null | undefined): id is string => tabs.some((tab) => tab.id === id);
-	const next = [front, front === null ? null : open.at(-1)?.id, before.front, tabs.at(-1)?.id].find(isOpen) ?? null;
-	const closed = [...new Set([...before.closed, ...close])].filter((id) => !isOpen(id)).slice(-CLOSED_MAX);
+	const wanted = front === null ? undefined : [front, open.at(-1)?.id].find(isOpen);
+	const mayCover = by !== "itself" || before.frontBy === "agent" || !isOpen(before.front);
+	const chosen = mayCover ? wanted : undefined;
+	const next = [chosen, before.front, tabs.at(-1)?.id].find(isOpen) ?? null;
+	const closed = remembered([...before.closed, ...close], isOpen);
+	const dismissed = remembered([...before.dismissed, ...(by === "person" ? close : [])], isOpen);
+	const isPersons = chosen === undefined ? next === before.front && before.frontBy === "person" : by === "person";
+	const after: Arrangement = {
+		revision: before.revision + 1,
+		tabs,
+		front: next,
+		frontBy: isPersons ? "person" : "agent",
+		closed,
+		dismissed,
+	};
 	const same =
 		added.length === 0 &&
 		left.length === before.tabs.length &&
 		next === before.front &&
-		closed.length === before.closed.length &&
-		closed.every((id, at) => id === before.closed[at]);
-	return same && before.revision > 0 ? before : { revision: before.revision + 1, tabs, front: next, closed };
+		after.frontBy === before.frontBy &&
+		isSame(closed, before.closed) &&
+		isSame(dismissed, before.dismissed);
+	return same && before.revision > 0 ? before : after;
+}
+
+function remembered(ids: readonly string[], isOpen: (id: string) => boolean): string[] {
+	return [...new Set(ids)].filter((id) => !isOpen(id)).slice(-CLOSED_MAX);
+}
+
+function isSame(some: readonly string[], others: readonly string[]): boolean {
+	return some.length === others.length && some.every((id, at) => id === others[at]);
 }

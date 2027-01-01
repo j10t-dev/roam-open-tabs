@@ -45,7 +45,16 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export type Step =
 	| { readonly does: "open"; readonly names: readonly string[] }
 	| { readonly does: "list" }
-	| ({ readonly does: "arrange" } & Arranging);
+	| ({ readonly does: "arrange" } & Arranging)
+	| {
+			readonly does: "say";
+			/** The documents it reads first, as an agent that worked on them has. */
+			readonly names: readonly string[];
+			/** Its answers, one after the other: it only gets to the next when one doesn't stand. */
+			readonly answers: readonly string[];
+			/** A question it raises with the last of `names` as its picture. */
+			readonly asks?: string;
+	  };
 export type Arranging = {
 	readonly open?: readonly string[];
 	readonly close?: readonly string[];
@@ -55,6 +64,8 @@ export type Arranging = {
 /** Roam's own open, as every agent has it. */
 export const roamOpens = (...names: string[]): Step => ({ does: "open", names });
 export const lists: Step = { does: "list" };
+/** Works on the documents `names` and answers `answers`, without a word or call about tabs. */
+export const says = (names: readonly string[], ...answers: string[]): Step => ({ does: "say", names, answers });
 export const arranges = (asked: Arranging): Step => ({ does: "arrange", ...asked });
 
 export type Roam = {
@@ -75,6 +86,8 @@ export type Chat = {
 	show(viewport?: Viewport): Promise<void>;
 	/** Speaks to the agent, which takes its next step: what its tool answered, documents by their names. */
 	next(): Promise<unknown>;
+	/** What was said in the chat last, by whom ever, as the transcript has it. */
+	transcript(): string;
 	/** What the agent was told before its first step. */
 	toldAgent(): Promise<string>;
 	/** The view of document `name` on the page, as a selector. */
@@ -146,7 +159,8 @@ async function newChat(
 	}, context);
 	const script = steps.flatMap((step, at) => [
 		callAnswer("codemode", { code: codeOf(step, (name) => documents.get(name)!) }),
-		done(at),
+		...(step.does === "say" ? step.answers.slice(0, -1) : []),
+		step.does === "say" ? `${step.answers.at(-1)} ${done(at)}` : done(at),
 	]);
 	const provider = await testModelProvider(server, { workspace: pi, by: as, script }, context);
 	const session = await server.host.root(async (ctx) => {
@@ -184,6 +198,7 @@ async function newChat(
 			const under = /^The tabs beside this chat: (.*)$/m.exec(named)?.[1];
 			return { ...JSON.parse(answer), ...(under === undefined ? {} : { say: under }) };
 		},
+		transcript: () => JSON.stringify(transcript),
 		async toldAgent() {
 			return JSON.stringify(transcript.filter(({ kind }) => kind === "pi.system"));
 		},
@@ -208,6 +223,18 @@ function codeOf(step: Step, id: (name: string) => string): string {
 				),
 				"return JSON.stringify(answers.at(-1));",
 			].join("\n");
+		case "say":
+			return [
+				...step.names.map(
+					(name) =>
+						`await tools.pi__markdown_documents__document__read({ document: ${JSON.stringify(id(name))} });`,
+				),
+				...(step.asks === undefined
+					? []
+					: [
+							`await tools.pi__things__workspace__ask({ question: ${JSON.stringify(`${step.asks}\npicture: ${id(step.names.at(-1)!)}`)}, choices: ["Yes", "No"] });`,
+						]),
+			].join("\n");
 		case "list":
 			return "return JSON.stringify(await tools.j10t__open_tabs__tools__list({}));";
 		case "arrange": {
@@ -221,6 +248,7 @@ function codeOf(step: Step, id: (name: string) => string): string {
 function namesIn(step: Step): readonly string[] {
 	switch (step.does) {
 		case "open":
+		case "say":
 			return step.names;
 		case "list":
 			return [];

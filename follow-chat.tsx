@@ -23,7 +23,7 @@ import {
 } from "@earendil-works/pi-roam/v1/web/transcript";
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
 import { isBeingWrittenIn, type TypedFields, useTypedFields } from "./being-written-in.ts";
-import { type ChatTabs, tabsOverChat, tellChatTabs, useToldTabs } from "./chat-tabs.ts";
+import { type ChatTabs, chatTabs, tellChatTabs, useChatTabs } from "./chat-tabs.ts";
 import { ChatPage } from "./contract.ts";
 import { Follower, type Here, type Page } from "./follower.ts";
 import { openTabsPlugin } from "./plugin.ts";
@@ -58,7 +58,7 @@ function Following({ session, side, parts }: FollowingProps) {
 	const held = hold.kind === "ready" ? hold.held : undefined;
 	const arrangement = held?.data.arrangement;
 	const isTold = held?.data.isTold === true;
-	const told = useToldTabs(session);
+	const told = useChatTabs(session);
 	const phone = useNarrowViewport();
 	const typed = useTypedFields();
 	// On the page's own reference: it is kept until a change is through, also when the person leaves the chat.
@@ -66,7 +66,7 @@ function Following({ session, side, parts }: FollowingProps) {
 	const host = useHost();
 	const [step, again] = useReducer((count: number) => count + 1, 0);
 
-	const now = { told, server: held?.plain, side, parts, overlap };
+	const now = { server: held?.plain, side, parts, overlap };
 	const latest = useRef(now);
 	useLayoutEffect(() => {
 		latest.current = now;
@@ -79,7 +79,6 @@ function Following({ session, side, parts }: FollowingProps) {
 	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 	useEffect(() => () => clearTimeout(timer.current), []);
 	const [follower] = useState(() => {
-		const tabs = (): ChatTabs | undefined => latest.current.told ?? tabsOver(session);
 		return new Follower({
 			canOpen: (id) => openerOf(id, latest.current.parts) !== undefined,
 			canDraw: (id) => {
@@ -87,7 +86,12 @@ function Following({ session, side, parts }: FollowingProps) {
 				return part === undefined || !met.current.has(part) || namesOf(latest.current.parts).includes(part);
 			},
 			open: (id, options) => openerOf(id, latest.current.parts)?.(latest.current.side, options),
-			close: (ids) => tabs()?.close(ids.map(paneOf)),
+			close: (ids) => chatTabs(session)?.close(ids.map(paneOf)),
+			reveal: (id) => {
+				const show = chatTabs(session)?.show;
+				show?.(paneOf(id));
+				return show !== undefined;
+			},
 			change: async (change) => {
 				const sent = await latest.current.overlap(async (context) =>
 					latest.current.server?.change(change, context),
@@ -108,19 +112,11 @@ function Following({ session, side, parts }: FollowingProps) {
 		} satisfies Page);
 	});
 
-	// While a tab covers the chat Roam tells of no change there: the row of tabs itself does.
-	useEffect(() => {
-		const frame = frameOf(session);
-		if (told !== undefined || frame === null) return;
-		const row = new MutationObserver(() => again());
-		row.observe(frame, { subtree: true, childList: true, attributeFilter: ["data-active"] });
-		return () => row.disconnect();
-	}, [session, told]);
-
 	// After each commit that changed something: what is on the page is what the person sees.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `step` asks for another look.
 	useEffect(() => {
-		const tabs = told ?? tabsOver(session);
+		// The newest, which this render may not have yet.
+		const tabs = chatTabs(session);
 		if (arrangement === undefined || tabs === undefined) return;
 		try {
 			follower.step(arrangement, hereOf(session, tabs, phone, typed.current), isTold);
@@ -158,11 +154,6 @@ function hereOf(session: SessionId, tabs: ChatTabs, phone: boolean, typed: Typed
 	};
 }
 
-function tabsOver(session: SessionId): ChatTabs | undefined {
-	const frame = frameOf(session);
-	return frame === null ? undefined : tabsOverChat(frame);
-}
-
 function frameOf(session: SessionId): Element | null {
 	return document.querySelector(`[data-coding-session="${session}"]`);
 }
@@ -197,7 +188,7 @@ function Telling({ session, tabs: { views, close } }: TellProps) {
 		// A preview makes way for the next one by itself: it is the chat's once the person keeps it.
 		const beside = views.filter(({ closable, pending }) => closable && !pending);
 		const at = beside.find(({ shown }) => shown)?.pane;
-		return tellChatTabs(session, { tabs: beside, at, close });
+		return tellChatTabs(session, "chat", { tabs: beside, at, close });
 	}, [session, views, close]);
 	return null;
 }
