@@ -166,6 +166,26 @@ describe("once a question is over", () => {
 		assert.deepEqual(await tabNames(), ["Guide"]);
 	});
 
+	it("GIVEN a question that is over WHEN an answer mentions what it showed THEN that stays closed, and opens once it is worked on", async () => {
+		const chat = await roam.chat([
+			ask,
+			withdraws,
+			says([], "You liked the Look board."),
+			says(["Look board"], "The Look board has a new row."),
+		]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("Look board"));
+		await chat.next();
+		await page.wait(`${ALL_TABS}.length === 0`);
+
+		await chat.next();
+		await pause();
+		assert.deepEqual(await tabNames(), []);
+		await chat.next();
+		await page.settled(chat.view("Look board"));
+	});
+
 	it("GIVEN what it showed WHEN the person went to it, or scrolled in it THEN it stays", async () => {
 		for (const touch of [pressTab, scrollIn]) {
 			const chat = await roam.chat([ask, withdraws]);

@@ -20,6 +20,7 @@ import {
 	nullable,
 	obj,
 	oneOf,
+	opt,
 	type PiRoamPrincipal,
 	queries,
 	query,
@@ -41,73 +42,56 @@ import { withOneYourMove } from "./your-move.ts";
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
 const WAIT_MS = 3000;
 
-/** Version 1 knew only whether any page had been there, not what was closed. */
-const ArrangementV1 = obj({
+const ids = arr(str({ min: 1 }));
+const oldTab = { id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") };
+/** What every version stored alike, in the order it did. */
+const opened = <T extends Parameters<typeof obj>[0]>(tab: T) => ({
 	revision: int({ min: 0 }),
-	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
+	tabs: arr(obj(tab)),
 	front: nullable(str({ min: 1 })),
-	joined: bool(),
 });
+const frontBy = oneOf("agent", "person", "itself");
+
+/** Version 1 knew only whether any page had been there, not what was closed. */
+const ArrangementV1 = obj({ ...opened(oldTab), joined: bool() });
+/** Version 2 knew what was closed, not by whom, nor who put the front one there. */
+const ArrangementV2 = obj({ ...opened(oldTab), closed: ids });
+/** Version 3 knew no front one that came by itself. It ran only while 0.3.0 was being made. */
+const ArrangementV3 = obj({ ...opened(oldTab), frontBy: oneOf("agent", "person"), closed: ids, dismissed: ids });
+/** Version 4 didn't know which tabs a person had touched. */
+const ArrangementV4 = obj({ ...opened(oldTab), frontBy, closed: ids, dismissed: ids });
+/** Version 5 didn't know what went with its question. It ran only while 0.4.0 was being made. */
+const ArrangementV5 = obj({ ...opened({ ...oldTab, touched: opt(bool()) }), frontBy, closed: ids, dismissed: ids });
 
 export const ArrangementsV1 = openTabsPlugin.table("chats", {
 	version: 1,
 	columns: { session: SessionId, arrangement: json(ArrangementV1, { version: 1 }) },
 	key: ["session"],
 });
-
-/** Version 2 knew what was closed, not by whom, nor who put the front one there. */
-const ArrangementV2 = obj({
-	revision: int({ min: 0 }),
-	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
-	front: nullable(str({ min: 1 })),
-	closed: arr(str({ min: 1 })),
-});
-
 export const ArrangementsV2 = evolveTable(ArrangementsV1, (table) =>
-	table.json("arrangement", json(ArrangementV2, { version: 2, migrate: toV2 })),
+	table.json("arrangement", json(ArrangementV2, { version: 2, migrate: completed })),
 );
-
-/** Version 3 knew no front one that came by itself. It ran only while 0.3.0 was being made. */
-const ArrangementV3 = obj({
-	revision: int({ min: 0 }),
-	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
-	front: nullable(str({ min: 1 })),
-	frontBy: oneOf("agent", "person"),
-	closed: arr(str({ min: 1 })),
-	dismissed: arr(str({ min: 1 })),
-});
-
 export const ArrangementsV3 = evolveTable(ArrangementsV2, (table) =>
-	table.json("arrangement", json(ArrangementV3, { version: 3, migrate: toV3 })),
+	table.json("arrangement", json(ArrangementV3, { version: 3, migrate: completed })),
 );
-
-/** Version 4 didn't know which tabs a person had touched. */
-const ArrangementV4 = obj({
-	revision: int({ min: 0 }),
-	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
-	front: nullable(str({ min: 1 })),
-	frontBy: oneOf("agent", "person", "itself"),
-	closed: arr(str({ min: 1 })),
-	dismissed: arr(str({ min: 1 })),
-});
-
 export const ArrangementsV4 = evolveTable(ArrangementsV3, (table) =>
-	table.json("arrangement", json(ArrangementV4, { version: 4, migrate: toV3 })),
+	table.json("arrangement", json(ArrangementV4, { version: 4, migrate: completed })),
+);
+export const ArrangementsV5 = evolveTable(ArrangementsV4, (table) =>
+	table.json("arrangement", json(ArrangementV5, { version: 5, migrate: completed })),
+);
+const Arrangements = evolveTable(ArrangementsV5, (table) =>
+	table.json("arrangement", json(Arrangement, { version: 6, migrate: completed })),
 );
 
-const Arrangements = evolveTable(ArrangementsV4, (table) =>
-	table.json("arrangement", json(Arrangement, { version: 5, migrate: toV3 })),
-);
-
-/** Who chose the front one before version 3 isn't known: it stays where it is, as if the person had. */
-function toV3(stored: JsonValue): Static<typeof ArrangementV3> {
-	return { frontBy: "person", dismissed: [], ...toV2(stored) };
-}
-
-function toV2(stored: JsonValue): Static<typeof ArrangementV2> {
-	// Cast: version 1 or 2 stored it, checked against its schema.
-	const { joined: _, ...kept } = stored as Static<typeof ArrangementV2> & { readonly joined?: boolean };
-	return { ...kept, closed: kept.closed ?? [] };
+/**
+ * What an earlier version stored, with what it didn't know yet. Who chose the front one then isn't known: it stays where
+ * it is, as if the person had.
+ */
+function completed(before: JsonValue) {
+	// Cast: one of the versions stored it, checked against its schema; each only added to the one before.
+	const { joined: _, ...kept } = before as Static<typeof ArrangementV3> & { readonly joined?: boolean };
+	return { ...{ frontBy: "person" as const, closed: [], dismissed: [], over: [] }, ...kept };
 }
 
 /** What each answer named. */

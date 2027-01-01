@@ -27,6 +27,7 @@ import {
 	ArrangementsV2,
 	ArrangementsV3,
 	ArrangementsV4,
+	ArrangementsV5,
 	serveStore,
 } from "../chats.ts";
 import { openTabsPlugin } from "../plugin.ts";
@@ -41,8 +42,14 @@ const OldStore = openTabsPlugin.local("store", {
 	params: {},
 	members: { put: method(obj({ session: SessionId, arrangement: unknown() })) },
 });
-const older = { 1: ArrangementsV1, 2: ArrangementsV2, 3: ArrangementsV3, 4: ArrangementsV4 } as const;
-const oldFacet = (version: 1 | 2 | 3 | 4) =>
+const older = {
+	1: ArrangementsV1,
+	2: ArrangementsV2,
+	3: ArrangementsV3,
+	4: ArrangementsV4,
+	5: ArrangementsV5,
+} as const;
+const oldFacet = (version: 1 | 2 | 3 | 4 | 5) =>
 	defineFacet((host) => {
 		host.serve(OldStore, (_params, self) => {
 			const rows = self.table(older[version] as typeof ArrangementsV2);
@@ -57,14 +64,23 @@ const oldFacet = (version: 1 | 2 | 3 | 4) =>
 	});
 
 for (const [version, kept, read] of [
-	[1, { joined: true }, { frontBy: "person", closed: [], dismissed: [] }],
-	[2, { closed: ["old"] }, { frontBy: "person", closed: ["old"], dismissed: [] }],
+	[1, { joined: true }, { frontBy: "person", closed: [], dismissed: [], over: [] }],
+	[2, { closed: ["old"] }, { frontBy: "person", closed: ["old"], dismissed: [], over: [] }],
 	[
 		3,
 		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
-		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
+		{ frontBy: "agent", closed: ["old"], dismissed: ["old"], over: [] },
 	],
-	[4, { frontBy: "itself", closed: [], dismissed: ["old"] }, { frontBy: "itself", closed: [], dismissed: ["old"] }],
+	[
+		4,
+		{ frontBy: "itself", closed: [], dismissed: ["old"] },
+		{ frontBy: "itself", closed: [], dismissed: ["old"], over: [] },
+	],
+	[
+		5,
+		{ frontBy: "itself", closed: ["old"], dismissed: [] },
+		{ frontBy: "itself", closed: ["old"], dismissed: [], over: [] },
+	],
 ] as const)
 	it(`GIVEN a chat that version ${version} stored WHEN it is read THEN all of it is there, and it can be changed`, async () => {
 		const folder = await mkdtemp(join(tmpdir(), "open-tabs-store-"));

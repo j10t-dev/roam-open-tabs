@@ -7,7 +7,15 @@ import { answerOf, type Outcome } from "../words.ts";
 const GUIDE = { id: "guide", name: "Guide", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
 const NOBODY: Outcome = {
-	arrangement: { revision: 2, tabs: [NOTES, GUIDE], front: "guide", frontBy: "agent", closed: [], dismissed: [] },
+	arrangement: {
+		revision: 2,
+		tabs: [NOTES, GUIDE],
+		front: "guide",
+		frontBy: "agent",
+		closed: [],
+		dismissed: [],
+		over: [],
+	},
 	pages: [],
 	silent: 0,
 	notLoaded: 0,
@@ -170,7 +178,9 @@ describe("where the front tab is", () => {
 
 	it("GIVEN nothing is open WHEN told THEN that is said", () => {
 		assert.equal(
-			say({ arrangement: { revision: 3, tabs: [], front: null, frontBy: "agent", closed: [], dismissed: [] } }),
+			say({
+				arrangement: { revision: 3, tabs: [], front: null, frontBy: "agent", closed: [], dismissed: [], over: [] },
+			}),
 			"Nothing is open beside this chat.",
 		);
 	});

@@ -42,7 +42,7 @@ const LIMIT_MS = 3000;
 const ID = /\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g;
 
 /** What an answer named, as the chat keeps it and as its tab is called. */
-type Spoken = { readonly kept: Named; readonly tab: string };
+type Spoken = { readonly kept: Named; readonly tab: string; readonly isMentioned: boolean };
 
 type Call = Parameters<ToolHooks["afterTool"]>[0];
 type Result = Parameters<ToolHooks["afterTool"]>[1];
@@ -129,6 +129,7 @@ export class AnswerTabs {
 		this.#wasSentBack = false;
 		this.#standing = undefined;
 		const spoken = standing?.spoken ?? [];
+		const mentioned = spoken.filter(({ isMentioned }) => isMentioned).map(({ kept }) => kept.id);
 		const open: Tab[] = spoken
 			.filter(({ kept }) => kept.trouble === null)
 			.slice(0, OPENS_MAX)
@@ -140,7 +141,7 @@ export class AnswerTabs {
 				for (const question of questions) await chat.alsoShows({ question, shows }, ctx);
 				if (standing === undefined || spoken.length === 0) return;
 				await chat.keepNamed({ answer: standing.answer, named: spoken.map(({ kept }) => kept) }, ctx);
-				if (open.length > 0) await chat.change({ open, front: open[0]?.id, by: "itself" }, ctx);
+				if (open.length > 0) await chat.change({ open, mentioned, front: open[0]?.id, by: "itself" }, ctx);
 			},
 			withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
 		);
@@ -178,6 +179,7 @@ export class AnswerTabs {
 			// Whoever may read the chat reads this, also who may not see the thing: no name the answer doesn't give.
 			kept: { id, name: text.includes(name) ? name : WITHOUT_NAME, trouble: null },
 			tab: name,
+			isMentioned: this.#touched.get(id) !== "used" && !this.#pictures.includes(id),
 		}));
 		const first = spoken.filter(({ kept }, at) => spoken.findIndex((each) => each.kept.id === kept.id) === at);
 		return [...first, ...(await this.#gone(text, things, ctx))];
@@ -190,7 +192,7 @@ export class AnswerTabs {
 		const there = await Promise.all(unknown.map((id) => isThere(id as ThingId, ctx)));
 		return unknown
 			.filter((_, at) => there[at] === false)
-			.map((id) => ({ kept: { id, name: WITHOUT_NAME, trouble: GONE }, tab: WITHOUT_NAME }));
+			.map((id) => ({ kept: { id, name: WITHOUT_NAME, trouble: GONE }, tab: WITHOUT_NAME, isMentioned: true }));
 	}
 
 	/** What the answer may name: what the run was about, this chat's things, and what is open beside other chats. */

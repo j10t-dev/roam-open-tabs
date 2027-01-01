@@ -15,6 +15,7 @@ const SHOWN: Arrangement = {
 	frontBy: "agent",
 	closed: [],
 	dismissed: [],
+	over: [],
 };
 
 /** A page of tabs: the last one opened is the one in front, as on Roam's while the person is at the chat. */

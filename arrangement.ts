@@ -29,6 +29,8 @@ export const Arrangement = obj({
 	closed: arr(TabId),
 	/** Those of `closed` a person closed by hand: they don't open again by themselves. */
 	dismissed: arr(TabId),
+	/** Those of `closed` that went with their question: an answer that only mentions one doesn't open it again. */
+	over: arr(TabId),
 });
 export type Arrangement = Static<typeof Arrangement>;
 
@@ -43,6 +45,7 @@ export const UNKNOWN: Arrangement = {
 	frontBy: "agent",
 	closed: [],
 	dismissed: [],
+	over: [],
 };
 
 /** A change to an arrangement. Without `front`, the last of `open` comes to the front; `null` leaves it as it was. */
@@ -55,6 +58,8 @@ export const Change = obj({
 	 * last kind covers what a person chose while they are there, or brings back what they closed.
 	 */
 	by: oneOf("agent", "person", "itself"),
+	/** Those of `open` that an answer only mentions: the agent didn't work on them. */
+	mentioned: opt(arr(TabId)),
 	/** Tabs a person has used without bringing them to the front: scrolled or pressed in. */
 	touched: opt(arr(TabId)),
 	/** Who chose `front`, where that is somebody else: closing one tab by hand doesn't choose the one behind it. */
@@ -68,10 +73,12 @@ export type Change = Static<typeof Change>;
  */
 export function changed(
 	before: Arrangement,
-	{ open: asked = [], close = [], front, touched = [], by, frontBy = by }: Change,
-	{ isWatched = true }: { readonly isWatched?: boolean } = {},
+	{ open: asked = [], close = [], front, mentioned = [], touched = [], by, frontBy = by }: Change,
+	{ isWatched = true, endsQuestion = false }: { readonly isWatched?: boolean; readonly endsQuestion?: boolean } = {},
 ): Arrangement {
-	const open = by === "itself" ? asked.filter(({ id }) => !before.dismissed.includes(id)) : asked;
+	const staysClosed = (id: string): boolean =>
+		before.dismissed.includes(id) || (before.over.includes(id) && mentioned.includes(id));
+	const open = by === "itself" ? asked.filter(({ id }) => !staysClosed(id)) : asked;
 	const left = before.tabs.filter(({ id }) => !close.includes(id));
 	const added = open.filter(
 		({ id }, at) => !left.some((tab) => tab.id === id) && open.findIndex((tab) => tab.id === id) === at,
@@ -89,6 +96,7 @@ export function changed(
 	const closed = remembered([...before.closed, ...close], isOpen);
 	const dismissed = remembered([...before.dismissed, ...(by === "person" ? close : [])], isOpen);
 	const keptBy = next === before.front ? before.frontBy : "agent";
+	const over = remembered([...before.over, ...(endsQuestion ? close : [])], isOpen);
 	const after: Arrangement = {
 		revision: before.revision + 1,
 		tabs,
@@ -96,6 +104,7 @@ export function changed(
 		frontBy: chosen === undefined ? keptBy : frontBy,
 		closed,
 		dismissed,
+		over,
 	};
 	const same =
 		added.length === 0 &&
@@ -104,14 +113,17 @@ export function changed(
 		next === before.front &&
 		after.frontBy === before.frontBy &&
 		isSame(closed, before.closed) &&
-		isSame(dismissed, before.dismissed);
+		isSame(dismissed, before.dismissed) &&
+		isSame(over, before.over);
 	return same && before.revision > 0 ? before : after;
 }
 
 /** `before` once the question that showed `shown` is over: without those that an agent opened and nobody touched. */
 export function withoutShown(before: Arrangement, shown: readonly string[]): Arrangement {
 	const over = before.tabs.filter(({ id, by, touched }) => shown.includes(id) && by === "agent" && touched !== true);
-	return over.length === 0 ? before : changed(before, { close: over.map(({ id }) => id), by: "agent" });
+	return over.length === 0
+		? before
+		: changed(before, { close: over.map(({ id }) => id), by: "agent" }, { endsQuestion: true });
 }
 
 function remembered(ids: readonly string[], isOpen: (id: string) => boolean): string[] {

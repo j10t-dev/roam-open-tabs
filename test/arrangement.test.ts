@@ -13,6 +13,7 @@ const SHOWN: Arrangement = {
 	frontBy: "agent",
 	closed: [],
 	dismissed: [],
+	over: [],
 };
 
 describe("changing what is open", () => {
@@ -24,6 +25,7 @@ describe("changing what is open", () => {
 			frontBy: "agent",
 			closed: [],
 			dismissed: [],
+			over: [],
 		});
 	});
 
@@ -35,6 +37,7 @@ describe("changing what is open", () => {
 			frontBy: "agent",
 			closed: ["new"],
 			dismissed: [],
+			over: [],
 		});
 	});
 
@@ -51,6 +54,7 @@ describe("changing what is open", () => {
 			frontBy: "agent",
 			closed: [],
 			dismissed: [],
+			over: [],
 		});
 	});
 
@@ -83,6 +87,16 @@ describe("changing what is open", () => {
 				[["old", "notes"], "notes", []],
 			);
 			assert.equal(withoutShown(SHOWN, ["elsewhere"]), SHOWN);
+		});
+
+		it("GIVEN a tab that went with its question WHEN an answer only mentions it THEN it stays closed, until somebody shows it", () => {
+			const over = withoutShown(SHOWN, ["new"]);
+			const named: Change = { open: [NEW], by: "itself" };
+			assert.equal(changed(over, { ...named, mentioned: ["new"] }), over);
+			const again = changed(over, named);
+			assert.equal(again.front, "new");
+			const closed = changed(again, { close: ["new"], by: "agent" });
+			assert.equal(changed(closed, { ...named, mentioned: ["new"] }).front, "new");
 		});
 
 		it("GIVEN a tab the person went to, or opened WHEN it is over THEN it stays", () => {
