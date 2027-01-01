@@ -77,6 +77,8 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 		keepNamed: method(obj({ answer: str(), named: arr(Named) })),
 		/** Keeps what `question` shows: once it is settled, those tabs go, beside whatever chat they are. */
 		asked: method(obj({ question: Question, shows: arr(TabId) })),
+		/** Adds to that, where the question is still open. */
+		alsoShows: method(obj({ question: Question, shows: arr(TabId) })),
 		/** What is open beside other chats, by name: what an answer may speak of besides its own chat's things. */
 		elsewhere: method(obj({}), arr(obj({ id: TabId, name: str() }))),
 		/** Makes `change` and waits for the pages that have the chat open to follow; an empty one only looks. */

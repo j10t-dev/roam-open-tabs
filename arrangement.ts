@@ -55,6 +55,8 @@ export const Change = obj({
 	 * last kind covers what a person chose while they are there, or brings back what they closed.
 	 */
 	by: oneOf("agent", "person", "itself"),
+	/** Tabs a person has used without bringing them to the front: scrolled or pressed in. */
+	touched: opt(arr(TabId)),
 	/** Who chose `front`, where that is somebody else: closing one tab by hand doesn't choose the one behind it. */
 	frontBy: opt(oneOf("agent", "person", "itself")),
 });
@@ -66,7 +68,7 @@ export type Change = Static<typeof Change>;
  */
 export function changed(
 	before: Arrangement,
-	{ open: asked = [], close = [], front, by, frontBy = by }: Change,
+	{ open: asked = [], close = [], front, touched = [], by, frontBy = by }: Change,
 	{ isWatched = true }: { readonly isWatched?: boolean } = {},
 ): Arrangement {
 	const open = by === "itself" ? asked.filter(({ id }) => !before.dismissed.includes(id)) : asked;
@@ -82,8 +84,8 @@ export function changed(
 	const mayCover = by !== "itself" || !isWatched || before.frontBy !== "person" || !isOpen(before.front);
 	const chosen = mayCover ? wanted : undefined;
 	const next = [chosen, before.front, known.at(-1)?.id].find(isOpen) ?? null;
-	const touched = frontBy === "person" ? chosen : undefined;
-	const tabs = known.map((tab) => (tab.id === touched && tab.touched !== true ? { ...tab, touched: true } : tab));
+	const used = frontBy === "person" && chosen !== undefined ? [...touched, chosen] : touched;
+	const tabs = known.map((tab) => (used.includes(tab.id) && tab.touched !== true ? { ...tab, touched: true } : tab));
 	const closed = remembered([...before.closed, ...close], isOpen);
 	const dismissed = remembered([...before.dismissed, ...(by === "person" ? close : [])], isOpen);
 	const keptBy = next === before.front ? before.frontBy : "agent";

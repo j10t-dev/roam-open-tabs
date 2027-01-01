@@ -13,12 +13,14 @@ const TAB = `side:j10t.your-move.list-pane`;
 const ROW = `[...document.querySelectorAll("[data-pane-tab]")].map((tab) => tab.getAttribute("data-pane-tab")).filter((id) => id !== "transcript")`;
 
 let roam: Roam;
+let list: string;
 before(async () => {
 	roam = await openRoam("another plugin is there too");
 	const { server } = roam.page;
 	const standIn = fileURLToPath(new URL("./your-move", import.meta.url));
 	await cp(standIn, join(server.userRoot, "your-move"), { recursive: true });
 	await server.apply(context);
+	list = await makeList();
 });
 after(() => roam?.close());
 
@@ -26,7 +28,7 @@ it("GIVEN its list beside the chat WHEN an agent opens it by its id, in either w
 	const { browser } = roam.page;
 	for (const opens of [roamOpens, (name: string) => arranges({ open: [name] })]) {
 		const chat = await roam.chat([arranges({ open: ["Guide"] }), opens("LIST"), lists], {
-			ids: { LIST: await makeList() },
+			ids: { LIST: list },
 		});
 		await chat.show();
 		await browser.click("[data-your-move-chip]");
@@ -44,11 +46,22 @@ it("GIVEN its list beside the chat WHEN an agent opens it by its id, in either w
 });
 
 it("GIVEN nobody there WHEN an agent opens it by its id THEN they find its list", async () => {
-	const chat = await roam.chat([roamOpens("LIST")], { ids: { LIST: await makeList() } });
+	const chat = await roam.chat([roamOpens("LIST")], { ids: { LIST: list } });
 	await roam.page.browser.open("about:blank");
 	await chat.next();
 	await chat.show();
 	await roam.page.browser.wait(`${ROW}.join() === ${JSON.stringify(TAB)}`);
+});
+
+it("GIVEN another Your move than the chat's WHEN both are opened THEN that one keeps its page", async () => {
+	const chat = await roam.chat([roamOpens("ONE", "OTHER")], { ids: { ONE: list, OTHER: await makeList() } });
+	await roam.page.browser.open("about:blank");
+	await chat.next();
+	await chat.show();
+	await roam.page.browser.wait(`${ROW}.length === 2`);
+	const [page, beside] = (await roam.page.browser.evaluate<string[]>(ROW)).sort().reverse();
+	assert.equal(beside, TAB);
+	assert.ok([chat.id("ONE"), chat.id("OTHER")].some((id) => page === `thing:${id}`));
 });
 
 async function onlyTheList(chat: Chat): Promise<void> {

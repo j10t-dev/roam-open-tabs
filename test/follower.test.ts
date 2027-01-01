@@ -62,6 +62,8 @@ class TestPage implements Page {
 	show = async (view: PageView): Promise<void> => {
 		this.told.push(view);
 	};
+	used: string[] = [];
+	takeUsed = (): readonly string[] => this.used.splice(0);
 	again = (): void => {};
 	seen = (): number | undefined => this.lastSeen;
 	saw = (revision: number): void => {
@@ -194,6 +196,42 @@ describe("a page left with a preview open", () => {
 		await page.settle();
 
 		assert.equal(page.front, "file");
+	});
+});
+
+describe("what the person used", () => {
+	const touched = (): string[] => page.server.tabs.filter((each) => each.touched === true).map(({ id }) => id);
+	beforeEach(async () => {
+		page.server = SHOWN;
+		await page.settle();
+	});
+
+	it("GIVEN a tab beside the front one WHEN they scroll in it THEN it is known as used, and the front one stays", async () => {
+		page.used = ["guide"];
+		await page.settle();
+		assert.deepEqual([touched(), page.server.front, page.server.frontBy], [["guide"], "plate", "agent"]);
+	});
+
+	it("GIVEN a change on its way WHEN they scroll meanwhile THEN that isn't forgotten", async () => {
+		page.isCutOff = true;
+		page.press("guide");
+		page.used = ["plate"];
+		await page.settle();
+		page.isCutOff = false;
+		page.used.push("plate");
+		await page.settle();
+		assert.deepEqual(touched().sort(), ["guide", "plate"]);
+	});
+
+	it("GIVEN they are at a tab WHEN an agent puts another in front THEN that isn't theirs until they use it", async () => {
+		page.press("guide");
+		await page.settle();
+		page.server = changed(page.server, { open: [tab("board")], by: "agent" });
+		await page.settle();
+		assert.deepEqual([page.at, touched()], ["board", ["guide"]]);
+		page.used = ["board"];
+		await page.settle();
+		assert.deepEqual(touched(), ["guide", "board"]);
 	});
 });
 

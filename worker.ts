@@ -134,7 +134,11 @@ export default defineFacet((host, self) => {
 				hooks: [
 					hook(ToolTask, {
 						afterTool: async (call, result, api, context) => {
-							if (isMain(api.conversationId)) tabs.note(call, result);
+							if (isMain(api.conversationId)) {
+								await tabs.note(call, result, context).catch((error: unknown) => {
+									reportError("open-tabs: a question's tabs couldn't be kept", error);
+								});
+							}
 							const shows = call.name === ROAM_OPEN && !result.isError;
 							if (shows) {
 								// Cast: Roam's tool checked its arguments before it ran.

@@ -24,18 +24,20 @@ function rowOver(RoamsOwn: ComponentType<PaneTabBarProps>): ComponentType<PaneTa
 			[roamsRef],
 		);
 		const front = props.tabs.find(({ active }) => active)?.pane;
+		// Every title counts: one that was still loading pushes those after it aside.
+		const titles = props.tabs.map(({ pane, title }) => `${pane} ${title}`).join("\n");
+		// A tab that is dragged must not find the row moved under it.
+		const isDropping = props.insertBefore !== undefined;
+		// biome-ignore lint/correctness/useExhaustiveDependencies: `titles` asks for another look.
 		useLayoutEffect(() => {
 			const element = row.current;
-			if (element === null || front === undefined) return;
+			if (element === null || front === undefined || isDropping) return;
 			const show = (): void => bringIntoSight(element);
 			show();
-			// The row and its list of tabs: a narrower panel, a tab that came or went, a name that was still loading.
-			const resized = new ResizeObserver(show);
-			resized.observe(element);
-			const list = element.querySelector("[role=tablist]");
-			if (list !== null) resized.observe(list);
-			return () => resized.disconnect();
-		}, [front]);
+			const narrowed = new ResizeObserver(show);
+			narrowed.observe(element);
+			return () => narrowed.disconnect();
+		}, [front, titles, isDropping]);
 		return <RoamsOwn {...props} band={{ ...props.band, ref }} />;
 	};
 }

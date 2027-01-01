@@ -153,6 +153,8 @@ export const ArrangementStore = openTabsPlugin.local("store", {
 		),
 		asked: queries(AskedRow, { all: obj({}) }),
 		keepAsked: method(AskedRow),
+		/** Adds to what `question` shows, where it is still open. */
+		alsoShows: method(obj({ question: Question, shows: arr(TabId) })),
 		/** `question` is over: closes what it showed, where nobody touched it and no other open question shows it. */
 		settle: method(obj({ question: Question })),
 		forget: method(OfChat),
@@ -230,6 +232,12 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 					tx.put(asked, row);
 					return null;
 				}, ctx),
+			alsoShows: ({ question, shows }, ctx) =>
+				self.tx(async (tx) => {
+					const row = await tx.get(asked, { question });
+					if (row !== undefined) tx.put(asked, { ...row, shows: [...new Set([...row.shows, ...shows])] });
+					return null;
+				}, ctx),
 			settle: ({ question }, ctx) =>
 				self.tx(async (tx) => {
 					const over = await tx.get(asked, { question });
@@ -288,7 +296,6 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 		Chat,
 		({ session }, _principal, _admitted, self) => {
 			const store = self.get(ArrangementStore, {});
-			self.get(Questions, {});
 			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
 			const pages = self.derive([host.references(ChatPage), self.get(ShownViews, {}).byPage], ([held, byPage]) =>
 				held.filter(({ params }) => params.session === session).map(({ params }) => byPage[params.page]),
@@ -307,6 +314,7 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 				},
 				keepNamed: async (kept, ctx) => store.keepNamed({ session, ...kept }, ctx),
 				asked: (shown, ctx) => store.keepAsked({ session, ...shown }, ctx),
+				alsoShows: (shown, ctx) => store.alsoShows(shown, ctx),
 				elsewhere: (_nothing, ctx) => store.elsewhere({ session }, ctx),
 				arrange: async (asked, ctx) => {
 					const now = arrangementIn(stored.value);
@@ -359,7 +367,6 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 		ChatPage,
 		({ session, page }, _principal, _admitted, self) => {
 			const store = self.get(ArrangementStore, {});
-			self.get(Questions, {});
 			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
 			const shown = self.get(ShownViews, {});
 			return {
@@ -401,6 +408,11 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 		},
 	);
 
+	// Also while no chat is open: an answer from elsewhere closes what its question showed right then, not when an agent
+	// has just shown it again.
+	contribute(host, openTabsPlugin.id("follow-questions"), (self) => {
+		self.get(Questions, {});
+	});
 	contribute(host, openTabsPlugin.id("forget"), (self) => {
 		self.contribute(SessionRemoved, async (session, ctx) => {
 			await (await ctx.get(ArrangementStore, {})).forget({ session }, ctx);

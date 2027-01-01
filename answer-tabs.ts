@@ -65,8 +65,8 @@ export class AnswerTabs {
 		this.#location = location;
 	}
 
-	/** Notes what a tool call of the run was about. */
-	note(call: Call, result: Result): void {
+	/** Notes what a tool call of the run was about; a question it raised is followed from then on. */
+	async note(call: Call, result: Result, context: Context): Promise<void> {
 		if (result.isError || call.name === "codemode") return;
 		const args = JSON.stringify(call.arguments);
 		const isClosing = /__(?:arrange|remove|archive)$/.test(call.name);
@@ -85,8 +85,14 @@ export class AnswerTabs {
 		}
 		if (call.name !== ASK) return;
 		const question = raisedBy(result);
-		if (question !== undefined) this.#questions = [...this.#questions, question];
 		this.#pictures = [...this.#pictures, ...picturesIn(String(call.arguments.question ?? ""))];
+		if (question === undefined) return;
+		this.#questions = [...this.#questions, question];
+		const shows = withoutYourMove([...this.#pictures, ...this.#opened]);
+		await chord(
+			async (ctx) => (await ctx.get(Chat, { session: this.#session })).asked({ question, shows }, ctx),
+			withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
+		);
 	}
 
 	/** Reads `answer` before it stands. Answers what to tell the agent, if it has to answer again. */
@@ -115,7 +121,7 @@ export class AnswerTabs {
 		const standing = hasAnswered ? this.#standing : undefined;
 		this.#touched.clear();
 		const questions = this.#questions;
-		const shown = [...this.#pictures, ...this.#opened];
+		const opened = this.#opened;
 		this.#pictures = [];
 		this.#questions = [];
 		this.#opened = [];
@@ -130,8 +136,8 @@ export class AnswerTabs {
 		await chord(
 			async (ctx) => {
 				const chat = await ctx.get(Chat, { session: this.#session });
-				const shows = [...new Set([...shown, ...open.map(({ id }) => id)])].filter((id) => id !== YOUR_MOVE.tab);
-				if (shows.length > 0) for (const question of questions) await chat.asked({ question, shows }, ctx);
+				const shows = withoutYourMove([...opened, ...open.map(({ id }) => id)]);
+				for (const question of questions) await chat.alsoShows({ question, shows }, ctx);
 				if (standing === undefined || spoken.length === 0) return;
 				await chat.keepNamed({ answer: standing.answer, named: spoken.map(({ kept }) => kept) }, ctx);
 				if (open.length > 0) await chat.change({ open, front: open[0]?.id, by: "itself" }, ctx);
@@ -236,6 +242,11 @@ const WITHOUT_NAME = "What this shows";
 /** The ids in the links of `text` to a thing's own page. */
 function linkedIn(text: string): readonly string[] {
 	return [...text.matchAll(/\/t\/([0-9a-f-]{36})\b/g)].flatMap(([, id]) => (id === undefined ? [] : [id]));
+}
+
+/** `shown`, each once: Your move stays, whatever question is over. */
+function withoutYourMove(shown: readonly string[]): string[] {
+	return [...new Set(shown)].filter((id) => id !== YOUR_MOVE.tab);
 }
 
 /** The question a call of `ASK` raised. */

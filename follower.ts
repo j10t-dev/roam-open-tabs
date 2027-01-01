@@ -15,8 +15,6 @@ export type Here = {
 	readonly visible: readonly string[];
 	/** A preview the person can see: a tab they opened with one press, which the next one replaces. No tab of the chat's. */
 	readonly preview?: string | undefined;
-	/** A tab the person has just scrolled in. */
-	readonly read?: string | undefined;
 	/** Whether the person is writing in tab `id`, or left something typed in it. */
 	isWrittenIn(id: string): boolean;
 };
@@ -32,6 +30,8 @@ export type Page = {
 	close(ids: readonly string[]): void;
 	/** Shows open tab `id` in its panel, without moving where the person is. Answers whether this page can. */
 	reveal(id: string): boolean;
+	/** The open tabs the person has used since this was last asked: scrolled or pressed in, or rested on. */
+	takeUsed(): readonly string[];
 	/** Answers the revision it made; rejects when it didn't arrive. */
 	change(change: Change): Promise<number>;
 	/** Rejects when it didn't arrive. */
@@ -70,6 +70,8 @@ export class Follower {
 	#away: readonly string[] = [];
 	/** The front tab that came while nobody was at this page: they haven't seen it, whatever they left open. */
 	#cameMeanwhile: string | null = null;
+	/** The tab it went to for an agent while the person was at another: being there isn't their doing. */
+	#wentTo: string | undefined;
 	#told = "";
 
 	constructor(page: Page) {
@@ -97,11 +99,9 @@ export class Follower {
 			return;
 		}
 
-		const theirs = [here.at, here.read].find((id) => id !== undefined && id === arrangement.front);
-		const isKnown = arrangement.tabs.some(({ id, touched }) => id === theirs && touched === true);
-		if (theirs !== undefined && !(isKnown && arrangement.frontBy === "person")) {
-			// They have gone to what an agent put there, or read on in it: now it is theirs, and nothing covers it by itself.
-			this.#send({ front: theirs, by: "person" }, this.#known);
+		const theirs = this.#usedBy(here, arrangement);
+		if (theirs !== undefined) {
+			this.#send(theirs, this.#known);
 			return;
 		}
 
@@ -113,7 +113,9 @@ export class Follower {
 			return;
 		}
 		const gone = this.#kept.filter((id) => !arrangement.tabs.some((tab) => tab.id === id));
-		const open = here.tabs.filter(({ id }) => gone.includes(id)).map(({ id, name }) => tab(id, name, "agent"));
+		const open = here.tabs
+			.filter(({ id }) => gone.includes(id))
+			.map(({ id, name }) => ({ ...tab(id, name, "agent"), touched: true }));
 		if (open.length > 0) {
 			this.#send({ open, front: null, by: "agent" }, this.#known, (revision) => {
 				this.#keptAt = revision;
@@ -123,6 +125,20 @@ export class Follower {
 		this.#show(arrangement, here, came === "waits");
 		if (came === "waits") this.#page.again(LOOKS_AGAIN_MS);
 		else this.#page.saw(arrangement.revision);
+	}
+
+	/**
+	 * What the person used here that the server doesn't know of yet. A tab an agent put in front becomes theirs as they
+	 * go to it or read on in it: then nothing covers it by itself, and it stays when its question is over.
+	 */
+	#usedBy(here: Here, { tabs, front, frontBy }: Arrangement): Change | undefined {
+		if (here.at !== this.#wentTo) this.#wentTo = undefined;
+		const at = here.at === this.#wentTo ? undefined : here.at;
+		const used = [...new Set([...this.#page.takeUsed(), ...(at === undefined ? [] : [at])])];
+		const isNew = (id: string): boolean => tabs.some((each) => each.id === id && each.touched !== true);
+		const takesFront = front !== null && used.includes(front) && frontBy !== "person";
+		if (!takesFront && !used.some(isNew)) return undefined;
+		return { touched: used, front: takesFront ? front : null, by: "person" };
 	}
 
 	/** Keeps account of tabs that leave and come back with their plugin. One that was closed meanwhile goes now. */
@@ -204,6 +220,7 @@ export class Follower {
 		if (here.visible.some((id) => here.isWrittenIn(id))) return false;
 		if (here.at === undefined) return this.#page.reveal(front);
 		this.#page.open(front, { focus: true });
+		this.#wentTo = front;
 		return true;
 	}
 

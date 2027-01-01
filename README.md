@@ -34,8 +34,8 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - Names are taken by sure signs only, because a wrong tab is worse than none: the thing was used in that run, belongs to the chat or is open beside another one, and the answer has its exact name or a link to it. So a thing called "the board" without its name isn't found, nor one from elsewhere that the run didn't touch and nobody has open.
 - Only answers given since this version have buttons. They stand under the answer: Roam has no way for a plugin to make a word in it pressable.
 - A tab shown without a question stays until somebody closes it: nothing says when it is done with.
-- Scrolling inside an HTML widget can't be seen, so it doesn't count as touching its tab. Clicking in it does.
-- Your move is known by name: opening it by its id beside a chat brings its list forward, as one tab. Another plugin that shows one thing as two kinds of tab would still have both.
+- Scrolling inside an HTML widget can't be seen: the pointer resting on it for a moment counts as using it.
+- Your move is known by name: opening it by its id beside a chat it belongs to brings its list forward, as one tab. Another plugin that shows one thing as two kinds of tab would still have both.
 - A claim that something is open is known by common English wordings. Other languages and unusual wordings get through.
 - How wide the chat is, splits, and an order made by dragging stay each browser's own. Roam has no way for a plugin to read or set them.
 - On a device that didn't have a tab yet, the one in front stands last in the row.

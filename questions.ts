@@ -1,5 +1,5 @@
 // Follows the questions agents raised that show something, and has what they showed closed once one is over: answered,
-// withdrawn or run out. It runs while a chat or its page is held; Roam keeps a question's outcome for whoever asks later.
+// withdrawn or run out. Roam keeps a question's outcome, so one settled while the server was down is there to be read.
 
 import {
 	type Ctx,
