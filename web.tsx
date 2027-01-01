@@ -4,8 +4,8 @@ import { defineFacet, Translations } from "@earendil-works/pi-roam/v1";
 import { CheckRow, CloseIcon, plugin } from "@earendil-works/pi-roam/v1/web";
 import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
-import { AnswerAgent, FollowTabs } from "./answer-agent.tsx";
 import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
+import { FollowArrangement, TellTabs } from "./follow-chat.tsx";
 import { messages } from "./messages.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
@@ -15,15 +15,15 @@ export default defineFacet((_host, self) => {
 	// the tabs only inside it, where the row under the message box is the one slot a phone never folds away.
 	self.contribute(SessionParts, [
 		sidePart({
-			token: plugin(openTabsPlugin.name).sidePart<undefined>("answer-agent"),
+			token: plugin(openTabsPlugin.name).sidePart<undefined>("follow"),
 			title: messages.message("title"),
 			icon: CloseIcon,
 			opens: "open",
 			component: () => null,
-			commands: AnswerAgent,
+			commands: FollowArrangement,
 		}),
 	]);
-	composerPart(self, { slot: "below", part: openTabsPlugin.id("follow-tabs"), component: FollowTabs });
+	composerPart(self, { slot: "below", part: openTabsPlugin.id("tell-tabs"), component: TellTabs });
 	switchesPage(self, OpenTabsToolsKind, {
 		makeRow: CheckRow,
 		title: messages.message("title"),

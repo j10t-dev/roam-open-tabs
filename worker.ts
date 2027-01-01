@@ -1,80 +1,164 @@
-// What a session's agent gets where the tools are switched on: two tools, and a line on when to use them.
+// What a session's agent gets: where the tools are switched on, two of them and a line on when to use them. Everywhere,
+// what an agent shows with Roam's own `open` goes into the chat's arrangement too, and that tool says where it ended up.
 
-import { agentTool, arr, defineFacet, obj, withTicks } from "@earendil-works/pi-roam/v1";
-import { chord } from "@earendil-works/pi-roam/v1/worker";
+import {
+	agentTool,
+	arr,
+	contribute,
+	defineFacet,
+	obj,
+	opt,
+	type SessionId,
+	untilAborted,
+	Workspace,
+	withTicks,
+} from "@earendil-works/pi-roam/v1";
+import {
+	defineExtension,
+	hook,
+	type ToolExecutionResult,
+	ToolTask,
+	WorkerRuntime,
+} from "@earendil-works/pi-roam/v1/worker";
 import {
 	againWhen,
 	answered,
 	defineTool,
+	HarnessPlugins,
 	managedPart,
+	Shows,
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { ChatPages, serveChatPages } from "./chat-pages.ts";
-import { OPEN_TABS_SWITCHES, OpenTabsToolsKind, TabId } from "./contract.ts";
-import { CloseResult, closeResult, ListResult, listResult } from "./results.ts";
+import { arrange } from "./arrange.ts";
+import { type Tab, TabId } from "./arrangement.ts";
+import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
+import { openTabsPlugin } from "./plugin.ts";
+import { Answer, answerOf } from "./words.ts";
 
 const LIST = agentTool(OpenTabsToolsKind.name, "list");
-const CLOSE = agentTool(OpenTabsToolsKind.name, "close");
+const ARRANGE = agentTool(OpenTabsToolsKind.name, "arrange");
+const ROAM_OPEN = agentTool(Workspace.name, "open");
 
 const WHEN_TO_USE = {
 	key: "open-tabs",
 	render: () =>
-		"Tabs beside this chat: open what the person should look at now, and close what you opened and they no longer " +
-		`need (tools.${CLOSE}). Never open more than they asked to see.`,
+		"The tabs beside this chat belong to the chat: you can arrange them at any time, also while nobody has it open, " +
+		`with tools.${ARRANGE}. Put in front what the person should look at now, and close what you opened and they no ` +
+		"longer need. Never open more than they asked to see. Tell them that something is open or in front only as the " +
+		"answer's `say` puts it.",
 };
 
 export default defineFacet((host, self) => {
-	serveChatPages(host);
 	switchesTools(self, OpenTabsToolsKind, {
-		description: "The tabs open beside this chat, which agents may list and close where that is switched on.",
+		description: "The tabs beside this chat, which agents may see and arrange where that is switched on.",
 		names: OPEN_TABS_SWITCHES,
 		seed: "Open tabs",
 		scope: "main",
 	});
-	// Roam's `switchedTools` with one thing more: the line that says when to use them.
-	thingHarness(self, OpenTabsToolsKind, (places) => {
-		const use = withTicks(places.at(-1)?.ref, "use");
-		if (use === undefined) return {};
-		const off = use.disabled.value;
-		return {
-			tools: [...(off.includes("list") ? [] : [LIST_TOOL]), ...(off.includes("close") ? [] : [CLOSE_TOOL])],
-			prompt: off.includes("close") ? [] : [WHEN_TO_USE],
-			...managedPart(off),
-			again: againWhen([use.disabled], (now) => [...now].sort().join()),
+	contribute(host, openTabsPlugin.id("agent"), (part) => {
+		const { session } = part.registry(WorkerRuntime).value;
+		const list = listTool(session);
+		const arrangeTabs = arrangeTool(session);
+
+		// Roam's `switchedTools` with one thing more: the line that says when to use them.
+		thingHarness(part, OpenTabsToolsKind, (places) => {
+			const use = withTicks(places.at(-1)?.ref, "use");
+			if (use === undefined) return {};
+			const off = use.disabled.value;
+			return {
+				tools: [...(off.includes("list") ? [] : [list]), ...(off.includes("close") ? [] : [arrangeTabs])],
+				prompt: off.includes("close") ? [] : [WHEN_TO_USE],
+				...managedPart(off),
+				again: againWhen([use.disabled], (now) => [...now].sort().join()),
+			};
+		});
+
+		// Whatever shows a thing, Roam's own `open` or another plugin's tool: the pages that are open hear it from Roam,
+		// and here the chat keeps it.
+		const { shown } = part.get(Shows, {});
+		// One after the other: of two things shown, the later one is in front.
+		let before: Promise<unknown> = Promise.resolve();
+		const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+			const done = before.then(work, work);
+			before = done.catch(() => {});
+			return done;
 		};
+		part.onLive(async (ctx) => {
+			await shown.on(
+				({ value: { thing } }) => inTurn(async () => void (await arrange(session, { open: [thing] }, ctx))),
+				ctx,
+			);
+			await untilAborted(ctx);
+		});
+		/** Where the last thing shown by each running script ended up, by the script's call. */
+		const saidIn = new Map<string, string>();
+		part.contribute(HarnessPlugins, [
+			defineExtension({
+				name: openTabsPlugin.id("true-answer"),
+				hooks: [
+					hook(ToolTask, {
+						afterTool: async (call, result, _api, context) => {
+							if (call.name === ROAM_OPEN && !result.isError) {
+								// Cast: Roam's tool checked its arguments before it ran.
+								const { thing } = call.arguments as { thing: Tab["id"] };
+								const { say } = answerOf(await inTurn(() => arrange(session, { open: [thing] }, context)));
+								if (call.parent === undefined) return withLine(result, say);
+								saidIn.set(call.parent.callId, say);
+							}
+							// A script gets exactly what Roam's tool declares: the truth goes under the script's own output.
+							const say = saidIn.get(call.id);
+							saidIn.delete(call.id);
+							return say === undefined ? undefined : withLine(result, say);
+						},
+					}),
+				],
+			}),
+		]);
 	});
 });
 
-const LIST_TOOL = defineTool({
-	name: LIST,
-	description:
-		"Lists the tabs open beside this chat on every page that shows it now, never the chat itself: each one's id, its " +
-		"name, whether the person can see it now (`inFront`), and why it would stay if you closed it (`stays`). `note` " +
-		"says when no page shows the chat, and the list is what was open when one last did.",
-	parameters: obj({}),
-	structuredOutputSchema: ListResult,
-	replay: "safe",
-	scope: "main",
-	execute: async (_args, _api, context) =>
-		answered(listResult(await chord(async (ctx) => (await ctx.get(ChatPages, {})).ask({ close: [] }, ctx), context))),
-});
+/** `result` with where the tab is. */
+function withLine(result: ToolExecutionResult, say: string): ToolExecutionResult {
+	return {
+		...result,
+		output: [...(result.output ?? []), { type: "text", text: `The tabs beside this chat: ${say}` }],
+	};
+}
 
-const CLOSE_TOOL = defineTool({
-	name: CLOSE,
-	description:
-		"Closes tabs beside this chat. Only the tab goes: what it showed stays, and can be opened again. A tab the person " +
-		`opened themselves or is writing in stays open. \`tabs\` are ids from ${LIST}; for a thing you opened, the id you ` +
-		"opened it with. Answers which were `closed`, which weren't and `why` (`kept`, also those not open), and what is " +
-		"`stillOpen`. While no page shows the chat they are in `closesLater`: they go as soon as the person is back.",
-	parameters: obj({ tabs: arr(TabId, { min: 1, max: 100 }) }),
-	structuredOutputSchema: CloseResult,
-	scope: "main",
-	execute: async ({ tabs }, _api, context) =>
-		answered(
-			closeResult(
-				tabs,
-				await chord(async (ctx) => (await ctx.get(ChatPages, {})).ask({ close: tabs }, ctx), context),
-			),
-		),
-});
+function listTool(session: SessionId) {
+	return defineTool({
+		name: LIST,
+		description:
+			"The tabs beside this chat, never the chat itself: each one's id and name, whether the person can see it now " +
+			"(`inFront`) and who opened it. Works also while nobody has the chat open. `say` is where the front one is, in " +
+			"words you can pass on.",
+		parameters: obj({}),
+		structuredOutputSchema: Answer,
+		replay: "safe",
+		scope: "main",
+		execute: async (_args, _api, context) => answered(answerOf(await arrange(session, {}, context))),
+	});
+}
+
+function arrangeTool(session: SessionId) {
+	return defineTool({
+		name: ARRANGE,
+		description:
+			"Arranges the tabs beside this chat in one call: closes those of `close`, opens those of `open`, and puts `front` " +
+			"in front (left out: the last of `open`). Works also while nobody has the chat open: they find it like that when " +
+			`they come. Ids are things' (from ${agentTool(Workspace.name, "things")}), or from ${LIST}. Closing takes only ` +
+			"the tab: what it showed stays. A tab the person opened themselves or is writing in stays open (`kept`), and " +
+			"nothing comes in front of one they are writing in. `say` is what came of it, in words you can pass on: say that " +
+			"something is open or in front only as it does.",
+		parameters: obj({
+			open: opt(arr(TabId, { min: 1, max: 20 })),
+			close: opt(arr(TabId, { min: 1, max: 100 })),
+			front: opt(TabId),
+		}),
+		structuredOutputSchema: Answer,
+		replay: "safe",
+		scope: "main",
+		execute: async (asked, _api, context) => answered(answerOf(await arrange(session, asked, context))),
+	});
+}

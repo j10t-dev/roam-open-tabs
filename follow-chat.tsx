@@ -1,0 +1,149 @@
+// A page that has a chat open, following the chat's arrangement: what it shows, what people change there.
+
+import type { SessionId } from "@earendil-works/pi-roam/v1";
+import { useAction, useHeld, useNarrowViewport, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { type SessionTabs, useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
+import type { PaneId } from "@earendil-works/pi-roam/v1/web/layout";
+import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
+import {
+	type ComposerButtonProps,
+	type SessionPart,
+	SessionParts,
+	type SessionSide,
+	type SideCommandsProps,
+	useSessionSide,
+} from "@earendil-works/pi-roam/v1/web/transcript";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState } from "react";
+import { isBeingWrittenIn, type TypedFields, useTypedFields } from "./being-written-in.ts";
+import { type ChatTabs, tabsOverChat, tellChatTabs, useToldTabs } from "./chat-tabs.ts";
+import { ChatPage } from "./contract.ts";
+import { Follower, type Here, type Page } from "./follower.ts";
+import { openerOf } from "./tab-opener.ts";
+
+const READ = ["arrangement"] as const;
+
+/** Draws nothing: follows the arrangement while the chat's screen is on the page, whatever tab is in front. */
+export function FollowArrangement({ session }: SideCommandsProps<undefined>) {
+	const side = useSessionSide();
+	const parts = useRegistry(SessionParts);
+	return side === undefined || parts === undefined ? null : (
+		<Following key={session} parts={parts} session={session} side={side} />
+	);
+}
+
+type FollowingProps = {
+	readonly session: SessionId;
+	readonly side: SessionSide;
+	readonly parts: readonly SessionPart[];
+};
+
+function Following({ session, side, parts }: FollowingProps) {
+	const [page] = useState(() => crypto.randomUUID());
+	const hold = useHeld(ChatPage, { session, page }, READ);
+	const arrangement = hold.kind === "ready" ? hold.held.data.arrangement : undefined;
+	const server = hold.kind === "ready" ? hold.held.plain : undefined;
+	const told = useToldTabs(session);
+	const phone = useNarrowViewport();
+	const typed = useTypedFields();
+	const { overlap } = useAction();
+	const [step, again] = useReducer((count: number) => count + 1, 0);
+
+	const now = { told, server, side, parts };
+	const latest = useRef(now);
+	useLayoutEffect(() => {
+		latest.current = now;
+	});
+	const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+	useEffect(() => () => clearTimeout(timer.current), []);
+	const [follower] = useState(() => {
+		const tabs = (): ChatTabs | undefined => latest.current.told ?? tabsOver(session);
+		return new Follower({
+			canOpen: (id) => openerOf(id, latest.current.parts) !== undefined,
+			open: (id, options) => openerOf(id, latest.current.parts)?.(latest.current.side, options),
+			close: (ids) => tabs()?.close(ids.map(paneOf)),
+			change: async (change) => {
+				const sent = await overlap(async (context) => latest.current.server?.change(change, context));
+				if (sent.kind !== "done" || sent.value === undefined)
+					throw new Error("open-tabs: the change didn't arrive");
+				return sent.value;
+			},
+			show: (view) => void overlap(async (context) => latest.current.server?.show(view, context)),
+			again: (ms) => {
+				clearTimeout(timer.current);
+				timer.current = setTimeout(again, ms);
+			},
+		} satisfies Page);
+	});
+
+	// After each commit that changed something: what is on the page is what the person sees.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `step` asks for another look.
+	useEffect(() => {
+		const tabs = told ?? tabsOver(session);
+		if (arrangement === undefined || tabs === undefined) return;
+		follower.step(arrangement, hereOf(session, tabs, phone, typed.current));
+	}, [session, arrangement, told, phone, typed, follower, step]);
+	return null;
+}
+
+function hereOf(session: SessionId, tabs: ChatTabs, phone: boolean, typed: TypedFields): Here {
+	// Roam marks each view with its pane.
+	const views = new Map(
+		[...(frameOf(session)?.querySelectorAll("[data-coding-view]") ?? [])].map((view) => [
+			idOf(view.getAttribute("data-coding-view") ?? ""),
+			view,
+		]),
+	);
+	return {
+		tabs: tabs.tabs.map(({ pane, title, unseen }) => ({ id: idOf(pane), name: title, unseen })),
+		at: tabs.at === undefined ? undefined : idOf(tabs.at),
+		phone,
+		visible: tabs.tabs.map(({ pane }) => idOf(pane)).filter((id) => views.get(id)?.checkVisibility() === true),
+		isWrittenIn: (id) => {
+			const view = views.get(id);
+			return view !== undefined && isBeingWrittenIn(view, typed);
+		},
+	};
+}
+
+function tabsOver(session: SessionId): ChatTabs | undefined {
+	const frame = frameOf(session);
+	return frame === null ? undefined : tabsOverChat(frame);
+}
+
+function frameOf(session: SessionId): Element | null {
+	return document.querySelector(`[data-coding-session="${session}"]`);
+}
+
+/** A thing's tab goes by the thing's id, as agents open it; Roam names its pane `thing:<id>`, its own views `side:…`. */
+function idOf(pane: string): string {
+	return pane.replace(/^thing:/, "");
+}
+
+function paneOf(id: string): PaneId {
+	// Cast: made as Roam makes it.
+	return (id.startsWith("side:") ? id : `thing:${id}`) as PaneId;
+}
+
+/** Draws nothing: passes on the tabs, which Roam tells only inside the chat. */
+export function TellTabs({ where: { session, conversation } }: ComposerButtonProps) {
+	const tabs = useSessionTabs();
+	if (tabs === undefined || session === undefined || conversation === undefined) return null;
+	return <MainChatOnly conversation={conversation} session={session} tabs={tabs} />;
+}
+
+type TellProps = { readonly session: SessionId; readonly tabs: SessionTabs };
+
+/** A subagent's tab has a message box of its own: each would tell the same. */
+function MainChatOnly({ session, conversation, tabs }: TellProps & { readonly conversation: string }) {
+	const main = useMainConversation(session);
+	return main.kind === "ready" && main.main === conversation ? <Telling session={session} tabs={tabs} /> : null;
+}
+
+function Telling({ session, tabs: { views, close } }: TellProps) {
+	useLayoutEffect(() => {
+		const beside = views.filter(({ closable }) => closable);
+		const at = beside.find(({ shown }) => shown)?.pane;
+		return tellChatTabs(session, { tabs: beside, at, close });
+	}, [session, views, close]);
+	return null;
+}

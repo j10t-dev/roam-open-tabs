@@ -1,0 +1,79 @@
+// An agent's change to its own chat's tabs: checks what it opens, and asks the server.
+
+import {
+	type Context,
+	type Ctx,
+	forbidden,
+	Locate,
+	NOT_ASKED,
+	type PiRoamPrincipal,
+	type SessionId,
+	type ThingId,
+	ThingPlace,
+	type WorkspaceId,
+} from "@earendil-works/pi-roam/v1";
+import { chord } from "@earendil-works/pi-roam/v1/worker";
+import type { Tab } from "./arrangement.ts";
+import { Chat } from "./contract.ts";
+import type { Outcome } from "./words.ts";
+
+/** What an agent asks for, by the ids of things or of tabs that are open. */
+export type Asked = {
+	readonly open?: readonly string[] | undefined;
+	readonly close?: readonly string[] | undefined;
+	readonly front?: string | undefined;
+};
+
+/** Arranges the tabs beside `session`'s chat; `front` is opened where it isn't open. */
+export function arrange(session: SessionId, { open = [], close, front }: Asked, context: Context): Promise<Outcome> {
+	return chord(async (ctx) => {
+		const chat = await ctx.get(Chat, { session });
+		const ids = new Set(front === undefined ? open : [...open, front]);
+		const tabs: Tab[] = [];
+		for (const id of ids) {
+			const isOpen = chat.arrangement.value.tabs.find((tab) => tab.id === id);
+			tabs.push(isOpen ?? (await tabOf(id as ThingId, session, ctx)));
+		}
+		const outcome = await chat.arrange(
+			{
+				...(tabs.length === 0 ? {} : { open: tabs }),
+				...(close === undefined ? {} : { close: [...close] }),
+				...(front === undefined ? {} : { front }),
+			},
+			ctx,
+		);
+		const named = async (tab: Tab): Promise<Tab> => ({ ...tab, name: await nameNow(tab, session, ctx) });
+		return {
+			...outcome,
+			arrangement: { ...outcome.arrangement, tabs: await Promise.all(outcome.arrangement.tabs.map(named)) },
+			closed: await Promise.all(outcome.closed.map(named)),
+		};
+	}, context);
+}
+
+/** The tab of `thing` under its name; refused when the session's agents can't reach it. */
+export async function tabOf(thing: ThingId, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<Tab> {
+	const home = (await ctx.get(ThingPlace, { thing }).catch(() => undefined))?.workspace.value;
+	const name = (await nameFrom(session, thing, ctx)) ?? (home && (await nameFrom(home, thing, ctx)));
+	if (name === undefined) throw forbidden(`open-tabs: ${thing} is no thing you can reach, and no tab that is open`);
+	return { id: thing, name, by: "agent" };
+}
+
+/** What agents call `tab`: its thing's name as it is now, and no name of one they may not see. */
+async function nameNow({ id, name }: Tab, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
+	if (id.startsWith("side:")) return name;
+	const thing = await tabOf(id as ThingId, session, ctx).catch(() => undefined);
+	return thing?.name ?? "something only they can see";
+}
+
+/** `thing`'s name as the agents see it from `workspace`; none where they aren't let in on it. */
+async function nameFrom(
+	workspace: WorkspaceId,
+	thing: ThingId,
+	ctx: Ctx<PiRoamPrincipal>,
+): Promise<string | undefined> {
+	const found = await ctx.get(Locate, { ...NOT_ASKED, workspace, thing }).catch(() => undefined);
+	const at = found?.located.value;
+	if (at?.kind !== "ready" || (at.placement !== "here" && at.placement !== "above") || !at.row.letIn) return undefined;
+	return at.row.name;
+}

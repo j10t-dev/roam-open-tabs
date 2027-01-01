@@ -1,88 +1,200 @@
-// A session's chat on the server (`Chat`). What was last open and what is still to close stay in memory, for as long as
-// Roam runs: losing them costs the agent one more question.
+// Each chat's arrangement on the server: one stored row, changed by the chat's agent and by what people do on its pages,
+// and followed by every page that has the chat open. What those pages show now is only known while they are there.
 
 import {
 	allow,
-	arr,
+	type Ctx,
 	constant,
+	contribute,
 	deny,
+	eq,
 	type FacetHost,
+	json,
+	map,
 	method,
-	nullable,
+	obj,
 	type PiRoamPrincipal,
+	queries,
+	query,
 	SessionId,
+	str,
+	until,
+	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
+import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
-import { Chat, PageTab, TabId } from "./contract.ts";
+import { Arrangement, Change, changed, UNKNOWN } from "./arrangement.ts";
+import { Chat, ChatPage, PageView, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
-type Remembered = { readonly last: PageTab[] | null; readonly closing: string[] };
-const NOTHING: Remembered = { last: null, closing: [] };
+/** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
+const WAIT_MS = 3000;
 
-/** What is remembered of a chat, one object for its agent and its pages. */
-const ChatMemory = openTabsPlugin.local("chat-memory", {
+const Arrangements = openTabsPlugin.table("arrangements", {
 	version: 1,
-	params: { session: SessionId },
+	columns: { session: SessionId, arrangement: json(Arrangement, { version: 1 }) },
+	key: ["session"],
+});
+
+const Row = obj({ session: SessionId, arrangement: Arrangement });
+const OfChat = obj({ session: SessionId });
+
+/** The stored arrangements. It asks nobody who they are: `Chat` and `ChatPage` admit whoever changes one. */
+const ArrangementStore = openTabsPlugin.local("store", {
+	version: 1,
+	params: {},
 	members: {
-		last: nullable(arr(PageTab)),
-		closing: arr(TabId),
-		tell: method(arr(PageTab)),
-		closeLater: method(arr(TabId)),
-		closedNow: method(),
+		of: queries(Row, { chat: OfChat }),
+		change: method(obj({ session: SessionId, change: Change }), obj({ before: Arrangement, after: Arrangement })),
+		forget: method(OfChat),
 	},
 });
 
-/** Serves `Chat` on `host`. */
+/** What each open page shows, by page. In memory: a page that is there tells it again. */
+const ShownViews = openTabsPlugin.local("shown-views", {
+	version: 1,
+	params: {},
+	members: { byPage: map(PageView), show: method(obj({ page: str(), view: PageView })) },
+});
+
+/** Serves each chat's arrangement to its agent (`Chat`) and its pages (`ChatPage`) on `host`. */
 export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
-	// Outside the objects: they end when nobody holds them, and the chat is remembered for just that time.
-	const chats = new Map<SessionId, Remembered>();
-	host.serve(ChatMemory, ({ session }, self) => {
-		const remembered = self.writable(chats.get(session) ?? NOTHING);
-		const change = (to: Partial<Remembered>): null => {
-			const next = { ...remembered.value, ...to };
-			chats.set(session, next);
-			remembered.set(next);
-			return null;
-		};
+	host.serve(ArrangementStore, (_params, self) => {
+		const table = self.table(Arrangements);
+		const update = (
+			session: SessionId,
+			next: (before: Arrangement) => Arrangement,
+			ctx: Ctx<PiRoamPrincipal>,
+		): Promise<{ before: Arrangement; after: Arrangement }> =>
+			self.tx(async (tx) => {
+				const before = (await tx.get(table, { session }))?.arrangement ?? UNKNOWN;
+				const after = next(before);
+				if (after !== before) tx.put(table, { session, arrangement: after });
+				return { before, after };
+			}, ctx);
 		return {
-			last: self.derive([remembered], ([{ last }]) => last),
-			closing: self.derive([remembered], ([{ closing }]) => closing),
-			tell: async (last) => change({ last }),
-			closeLater: async (tabs) => change({ closing: [...new Set([...remembered.value.closing, ...tabs])] }),
-			closedNow: async () => change({ closing: [] }),
+			of: self.queries(
+				table,
+				{ map: (row) => row, reads: ["session", "arrangement"] },
+				{
+					chat: ({ session }: { session: SessionId }) =>
+						query(Arrangements).where((row) => eq(row.session, session)),
+				},
+			),
+			change: ({ session, change }, ctx) => update(session, (before) => changed(before, change), ctx),
+			forget: ({ session }, ctx) =>
+				self.tx((tx) => {
+					tx.delete(table, { session });
+					return null;
+				}, ctx),
 		};
 	});
+
+	host.serve(ShownViews, (_params, self) => {
+		const byPage = self.writable<Readonly<Record<string, PageView>>>({});
+		const pages = host.references(ChatPage);
+		return {
+			byPage: self.derive([byPage], ([now]) => now),
+			show: async ({ page, view }) => {
+				const there = Object.entries(byPage.value).filter(([each]) =>
+					pages.value.some(({ params }) => params.page === each),
+				);
+				byPage.set({ ...Object.fromEntries(there), [page]: view });
+				return null;
+			},
+		};
+	});
+
 	host.serve(
 		Chat,
 		({ session }, _principal, _admitted, self) => {
-			const memory = self.get(ChatMemory, { session });
+			const store = self.get(ArrangementStore, {});
+			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
+			const pages = self.derive([host.references(ChatPage), self.get(ShownViews, {}).byPage], ([held, byPage]) =>
+				held.filter(({ params }) => params.session === session).map(({ params }) => byPage[params.page]),
+			);
+			// Every page that shows a chat holds its `SessionPresence`, with this plugin's half or without.
+			const open = self.derive(
+				[host.references(SessionPresence)],
+				([held]) => held.filter(({ params }) => params.session === session).length,
+			);
 			return {
-				// Every page that shows a chat holds its `SessionPresence`.
-				pages: () =>
-					self.derive(
-						[host.references(SessionPresence)],
-						([open]) => open.filter(({ params }) => params.session === session).length,
-					),
-				last: () => memory.last,
-				closing: () => memory.closing,
-				tell: (tabs, ctx) => memory.tell(tabs, ctx),
-				closeLater: (tabs, ctx) => memory.closeLater(tabs, ctx),
-				closedNow: (ctx) => memory.closedNow(ctx),
+				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
+				arrange: async (change, ctx) => {
+					const now = arrangementIn(stored.value);
+					const kept = (change.close ?? []).flatMap((id): { id: string; why: Stays }[] => {
+						const tab = now.tabs.find((each) => each.id === id);
+						if (tab === undefined) return [{ id, why: "not-open" }];
+						return tab.by === "person" ? [{ id, why: "opened-by-person" }] : [];
+					});
+					const close = (change.close ?? []).filter((id) => !kept.some((each) => each.id === id));
+					const isLook = change.open === undefined && close.length === 0 && typeof change.front !== "string";
+					const { before, after } = isLook
+						? { before: now, after: now }
+						: await store.change({ session, change: { ...change, close } }, ctx);
+					const followed = (view: PageView | undefined): view is PageView =>
+						view !== undefined && view.revision >= after.revision;
+					await until(
+						pages,
+						(each) => each.every(followed),
+						withAbortSignal(AbortSignal.timeout(WAIT_MS), ctx),
+					).catch(() => ctx.abortSignal?.throwIfAborted());
+					const views = pages.value.filter(followed);
+					const writing = views.flatMap((view) => view.kept).filter((id) => close.includes(id));
+					const arrangement = writing.length === 0 ? after : arrangementIn(stored.value);
+					return {
+						arrangement,
+						pages: views,
+						silent: pages.value.length - views.length,
+						notLoaded: Math.max(0, open.value - pages.value.length),
+						closed: before.tabs.filter(({ id }) => close.includes(id) && !writing.includes(id)),
+						kept: [...kept, ...writing.map((id) => ({ id, why: "being-written-in" as const }))],
+					};
+				},
 			};
 		},
 		{
+			admit: ({ session }, principal) =>
+				constant(
+					principal.kind === "worker" && principal.session === session
+						? allow({})
+						: deny("open-tabs: only a chat's own agent arranges it"),
+				),
+		},
+	);
+
+	host.serve(
+		ChatPage,
+		({ session, page }, _principal, _admitted, self) => {
+			const store = self.get(ArrangementStore, {});
+			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
+			const shown = self.get(ShownViews, {});
+			return {
+				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
+				change: async (change, ctx) => (await store.change({ session, change }, ctx)).after.revision,
+				show: (view, ctx) => shown.show({ page, view }, ctx),
+			};
+		},
+		{
+			// Who may write in the chat: a page that may only read it is left as it is.
 			admit: ({ session }, principal, self) => {
-				if (principal.kind === "worker" && principal.session === session)
-					return constant(allow({ granted: ["agent"] }));
-				if (principal.kind !== "person") return constant(deny("open-tabs: another session's chat"));
+				if (principal.kind !== "person") return constant(deny("open-tabs: a chat's page is a person's"));
 				const { answer } = self.get(SessionAccess, { session, callerKey: callerKey(principal) });
 				return self.derive([answer], ([given]) =>
-					given?.ticks.includes("send") === true
-						? allow({ granted: ["page"] })
-						: deny("open-tabs: no message from you goes to this chat"),
+					given?.ticks.includes("send") === true ? allow({}) : deny("open-tabs: you may not write in this chat"),
 				);
 			},
 		},
 	);
+
+	contribute(host, openTabsPlugin.id("forget"), (self) => {
+		self.contribute(SessionRemoved, async (session, ctx) => {
+			await (await ctx.get(ArrangementStore, {})).forget({ session }, ctx);
+		});
+	});
+}
+
+function arrangementIn({ rows }: { readonly rows: readonly { readonly arrangement: Arrangement }[] }): Arrangement {
+	return rows[0]?.arrangement ?? UNKNOWN;
 }

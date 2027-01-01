@@ -1,5 +1,5 @@
-// What the three sides share: the agents' switchable tools, and how a session's agent and the pages showing its chat
-// speak. The agent's side asks; each page says what it has open, and closes what it was asked to unless the tab stays.
+// What the three sides share: the agents' switchable tools, and a chat's arrangement on the server, as its agent and the
+// pages that show it hold it.
 
 import {
 	arr,
@@ -9,16 +9,16 @@ import {
 	nullable,
 	obj,
 	oneOf,
-	opt,
 	Server,
-	Session,
 	SessionId,
 	type Static,
 	str,
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
+import { Arrangement, Change, Tab, TabId } from "./arrangement.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
+/** `close` is the switch of `arrange`: it was there first, and a place keeps what it chose. */
 export const OPEN_TABS_SWITCHES = ["list", "close"] as const;
 
 const switches = toolSwitches(OPEN_TABS_SWITCHES, "Open tabs");
@@ -29,57 +29,63 @@ export const OpenTabsToolsKind = openTabsPlugin.thing("tools", {
 	seed: { ...switches.seed, input: { disabled: [...OPEN_TABS_SWITCHES] } },
 });
 
-/** A tab as agents name it: the id of the thing it shows, or the name of Roam's own view (a terminal, the browser). */
-export const TabId = str({ min: 1 });
-
-/** Why a page keeps a tab open that an agent asks it to close. */
-export const Stays = oneOf("opened-by-person", "being-written-in");
+/** Why a tab an agent closes stays as it is. */
+export const Stays = oneOf("opened-by-person", "being-written-in", "not-open");
 export type Stays = Static<typeof Stays>;
 
-/** A tab one page has open beside the chat. Asked to close it, the page does so exactly when `stays` is absent. */
-export const PageTab = obj({ id: TabId, name: str(), inFront: bool(), stays: opt(Stays) });
-export type PageTab = Static<typeof PageTab>;
+/** What a page shows beside the chat once it followed the arrangement up to `revision`. */
+export const PageView = obj({
+	revision: int(),
+	phone: bool(),
+	/** The tabs the person can see there now. */
+	visible: arr(TabId),
+	/** The tab with the cursor in it, or with something typed and not sent. */
+	writingIn: nullable(TabId),
+	/** Whether the front tab isn't open there yet, as opening it would cover what the person wrote. */
+	waits: bool(),
+	/** Tabs it was to close and didn't, as the person is writing in them. */
+	kept: arr(TabId),
+});
+export type PageView = Static<typeof PageView>;
 
-/** An agent's question to every page: what is open, and close these. */
-export const Ask = obj({ ask: int(), close: arr(TabId) });
-export type Ask = Static<typeof Ask>;
-
-/** What one page had open when it was asked, before it closed anything. */
-export const PageAnswer = obj({ ask: int(), tabs: arr(PageTab) });
-
-/** Held by each page that shows the session's chat, on the session's worker, and let go as soon as it shows another. */
-export const ChatPage = openTabsPlugin.remote(
-	"chat-page",
-	{
-		version: 1,
-		params: { session: SessionId },
-		hostAddress: ({ session }) => Session({ session }),
-		admission: obj({}),
-		state: { asks: arr(Ask) },
-		methods: { answer: method(PageAnswer) },
-		// The agent thing's own tick: a page whose person may write in the chat.
-		ticks: { send: { gives: ["asks", "answer"] } },
-	},
-	{ linger: false },
-);
-
-/** A session's chat on the server, which knows who has it open and remembers what the agent can't do while nobody has. */
-export const Chat = openTabsPlugin.remote("chat", {
+/** A chat's arrangement as its own agents hold it. */
+export const Chat = openTabsPlugin.remote("arrangement", {
 	version: 1,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
-	state: {
-		/** How many pages show the chat, with this plugin's half or without. */
-		pages: int({ min: 0 }),
-		/** What was open beside it when a page last showed it; `null` when none did since Roam started. */
-		last: nullable(arr(PageTab)),
-		/** What the next page that shows it closes, as if it were asked then. */
-		closing: arr(TabId),
-	},
-	methods: { tell: method(arr(PageTab)), closeLater: method(arr(TabId)), closedNow: method() },
-	ticks: {
-		agent: { gives: ["pages", "last", "closeLater"] },
-		page: { gives: ["closing", "tell", "closedNow"] },
+	state: { arrangement: Arrangement },
+	methods: {
+		/** Makes `change` and waits for the pages that have the chat open to follow; an empty one only looks. */
+		arrange: method(
+			Change,
+			obj({
+				arrangement: Arrangement,
+				pages: arr(PageView),
+				silent: int(),
+				notLoaded: int(),
+				closed: arr(Tab),
+				kept: arr(obj({ id: TabId, why: Stays })),
+			}),
+		),
 	},
 });
+
+/** A chat's arrangement as one page that has the chat open holds it; let go as soon as the page shows another. */
+export const ChatPage = openTabsPlugin.remote(
+	"arrangement-page",
+	{
+		version: 1,
+		params: { session: SessionId, page: str() },
+		hostAddress: () => Server(),
+		admission: obj({}),
+		state: { arrangement: Arrangement },
+		methods: {
+			/** What the person did, or Roam itself. Answers the revision it made. */
+			change: method(Change, int()),
+			/** What the page shows now. */
+			show: method(PageView),
+		},
+	},
+	{ linger: false },
+);

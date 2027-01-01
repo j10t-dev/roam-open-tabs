@@ -4,9 +4,9 @@ import { openTabsPlugin } from "./plugin.ts";
 export const messages = openTabsPlugin.messages({
 	en: {
 		title: "Open tabs",
-		note: "Agents can see which tabs are open beside their own chat, and close the ones you no longer need. What you opened yourself stays.",
-		hidden: "Disabled here: agents here and below can't see or close tabs.",
+		note: "Agents can see and arrange the tabs beside their own chat, also while you are elsewhere. What you opened yourself stays.",
+		hidden: "Disabled here: agents here and below can't see or arrange tabs.",
 		list: "See which tabs are open",
-		close: "Close tabs",
+		close: "Open and close tabs, and bring them to the front",
 	},
 });

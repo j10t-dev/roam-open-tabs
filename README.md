@@ -1,6 +1,6 @@
 # Open tabs
 
-Lets an agent tidy up beside its own chat: see which tabs are open there, and close the ones a person no longer needs. What the person opened themselves, or is writing in, stays.
+The tabs beside a chat belong to the chat. Its agent can open, close and arrange them at any time, also while nobody has the chat open, and the person finds them like that: after a reload, on another computer, on the phone.
 
 ![Before: three tabs the agent opened. The person says which one they need, and after it only that one is open](docs/before-after.png)
 
@@ -10,29 +10,29 @@ Lets an agent tidy up beside its own chat: see which tabs are open there, and cl
 pi-roam plugin install git:github.com/j10t-dev/roam-open-tabs
 ```
 
-Needs Pi Roam 1.12 or a newer 1.x. Listing and closing are off everywhere at first. Switch them on in a place's Settings, under **Agent tools**, **Open tabs**: for every chat at and below it.
+Needs Pi Roam 1.12 or a newer 1.x. Each chat keeps its tabs from then on. The agents' own tools for it are off everywhere at first: switch them on in a place's Settings, under **Agent tools**, **Open tabs**, for every chat at and below it.
 
 ## How it works
 
-An agent opens a thing beside the chat with Roam's own `open`. This plugin adds the way back.
+Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` reaches only the pages that are open at that moment. This plugin keeps them on the server, one arrangement per chat: which tabs, in which order they were opened, and which is in front.
 
-- **Only the tab goes.** The document, widget or view stays where it is and can be opened again. The chat itself is never listed or closed.
-- **Every page is asked.** The question goes to each page that shows the chat now, a laptop's and a phone's. Each says what it has open and closes what it may.
-- **Nobody there is fine too.** A person often writes and goes on to another chat. The agent then gets what was open when a page last showed the chat, and what it closes goes as soon as the person is back.
-- **What the person opened stays.** Roam opens an agent's tab without showing it at once, and a person's straight away. The page remembers which it was, on that device, also after a reload.
-- **What the person is writing in stays:** the tab with the cursor in a text, and one with a form field where something typed still stands. Roam keeps what is written in its documents and message boxes by itself.
-- **A line for the agent,** where closing is switched on: open what the person should look at now, close what it opened and they no longer need, never open more than they asked to see.
+- **Pages follow it.** A page that has the chat open changes at once. Any other does when it next opens the chat.
+- **What a person does counts.** A tab they open, close or put in front by hand is kept the same way.
+- **What a person opened no agent closes,** nor a tab they are writing in. Nothing comes in front of one they are writing in either, and the cursor stays where it is. While they only read, an agent may put something in front.
+- **On a phone the chat stays in front.** The tabs are one tap away, in the row above it.
+- **Roam's own `open` ends up in the same place,** so an agent that knows nothing of this plugin gets it right too, and a tab that was open already really comes to the front.
+- **The answer is true.** Each tool, and a script that used Roam's `open`, ends with a sentence the agent can pass on: "in front on the page they have open now", or "will be in front when they open it".
 
 ## Limits
 
-- Who opened the tabs that were there before the plugin came isn't known, nor on a device that shows the chat for the first time: the agent may close them. Nothing is lost by it, as they can be opened again.
+- How wide the chat is, splits, and an order made by dragging stay each browser's own. Roam has no way for a plugin to read or set them.
+- On a device that didn't have a tab yet, the one in front stands last in the row.
+- A terminal or the browser an agent opens while nobody is there isn't kept: Roam tells only open pages of those. An open file is kept, but shows only on the device where it was opened.
+- The first page that shows a chat after the install brings its tabs along, and nobody knows who opened them: the agent may close them. Another device's older tabs then make way for the arrangement. Closing a tab loses nothing, what it showed is still there.
+- A tab brought to the front is drawn anew. A 3D view forgets the angle it was turned to.
 - A page can't look inside an HTML widget. Text typed there counts only while the cursor is in it.
-- A tab counts as the person's only on the device where they opened it. On another device the same tab can close.
-- An agent's tab that was first looked at while the message box was not on the page counts as the person's, and stays.
-- The agent is told the name of every tab, also of one that shows something it may not open.
-- What was last open, and what is still to close, is forgotten when Roam restarts. With several devices, the first one that shows the chat again closes it, for itself alone.
-- The page of someone who may only read a chat isn't asked.
-- It reads marks of Roam's page that aren't part of its plugin interface: `data-coding-session` and `data-coding-view` on a chat's screen and its views, the row of tabs (`data-pane-tab`) while another tab covers the chat, and a thing's pane being named `thing:<id>`. Should they change, the agent gets no answer, wrong ids, or tabs close that someone is writing in. The tests check this in a real page: run them after an update.
+- The page of someone who may only read a chat is left as it is.
+- It reads marks of Roam's page that aren't part of its plugin interface: `data-coding-session` and `data-coding-view` on a chat's screen and its views, the row of tabs (`data-pane-tab`) while another tab covers the chat, and a thing's pane being named `thing:<id>`. Run the tests after an update of Roam: they check this in a real page.
 
 ## For agents
 
@@ -40,12 +40,12 @@ Both are for a session's main agent, in the namespace `j10t__open_tabs__tools`.
 
 | Tool | What it does |
 | --- | --- |
-| `list({})` | Each tab's `id`, `name`, whether it is `inFront`, and why it `stays` if it would |
-| `close({ tabs })` | Closes the tabs with these ids. Answers `closed`, `kept` with `why`, what is `stillOpen`, and `closesLater` while nobody is there |
+| `list({})` | The tabs: each one's `id`, `name`, whether the person can see it now (`inFront`), and who opened it |
+| `arrange({ open?, close?, front? })` | Closes, opens and puts in front in one call. Left out, `front` is the last of `open`; a `front` that isn't open is opened |
 
-An `id` is the id of the thing a tab shows, the one it was opened with. Roam's own views, such as a terminal, have one of their own. A `note` says when no page shows the chat, when one has to be reloaded first, or didn't answer within three seconds.
+Both answer `tabs`, `kept` (what it was to close and didn't, and why) and `say`. An `id` is the id of the thing a tab shows. Roam's own views, such as a terminal, have one that only `list` gives.
 
-As with every set of Roam's tools, an agent that is Admin of a place can switch these there, with `make`, `config` and `switch` in the same namespace.
+As with every set of Roam's tools, an agent that is Admin of a place can switch these there, with `make`, `config` and `switch` in the same namespace. The switch `close` is `arrange`'s.
 
 ## Develop
 

@@ -1,6 +1,6 @@
-// The switches of the agents' tools, one value per place that has them, and what is remembered of each chat.
+// The switches of the agents' tools, one value per place that has them, and each chat's arrangement.
 
-// roam-test: keeps state (what was last open beside a chat, and what is still to close there)
+// roam-test: keeps state (what each open page shows)
 
 import { defineFacet } from "@earendil-works/pi-roam/v1";
 import { switchesValue } from "@earendil-works/pi-roam/v1/harness";
