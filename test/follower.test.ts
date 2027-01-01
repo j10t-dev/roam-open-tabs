@@ -1,0 +1,197 @@
+// One page following a chat's arrangement, over a page that is only its tabs: what it does, asks and tells.
+import assert from "node:assert/strict";
+import { beforeEach, describe, it, mock } from "node:test";
+import { type Arrangement, type Change, changed, UNKNOWN } from "../arrangement.ts";
+import type { PageView } from "../contract.ts";
+import { Follower, type Here, type Page } from "../follower.ts";
+
+const tab = (id: string, by: "agent" | "person" = "agent") => ({ id, name: id, by });
+const SHOWN: Arrangement = { revision: 3, tabs: [tab("guide"), tab("plate")], front: "plate", joined: true };
+
+/** A page of tabs: the last one opened is the one in front, as on Roam's while the person is at the chat. */
+class TestPage implements Page {
+	tabs: { id: string; name: string; unseen: boolean }[] = [];
+	front: string | undefined;
+	at: string | undefined;
+	writtenIn: string | undefined;
+	opensOnlyHere: string[] = [];
+	lastSeen: number | undefined = undefined;
+	isCutOff = false;
+	isTold = true;
+	server: Arrangement = UNKNOWN;
+	sent: Change[] = [];
+	told: PageView[] = [];
+	#follower = new Follower(this);
+
+	canOpen = (id: string): boolean => !this.opensOnlyHere.includes(id);
+	open = (id: string, { focus }: { focus: boolean }): void => {
+		if (!this.canOpen(id)) return;
+		const isOpen = this.tabs.some((each) => each.id === id);
+		if (!isOpen) this.tabs.push({ id, name: id, unseen: !focus });
+		if (focus || (!isOpen && this.at === undefined)) this.front = id;
+		if (focus) this.at = id;
+	};
+	close = (ids: readonly string[]): void => {
+		this.tabs = this.tabs.filter(({ id }) => !ids.includes(id));
+		if (this.front !== undefined && ids.includes(this.front)) this.front = this.tabs.at(-1)?.id;
+	};
+	change = async (change: Change): Promise<number> => {
+		if (this.isCutOff) throw new Error("the link dropped");
+		this.sent.push(change);
+		this.server = changed(this.server, change);
+		return this.server.revision;
+	};
+	show = async (view: PageView): Promise<void> => {
+		this.told.push(view);
+	};
+	again = (): void => {};
+	seen = (): number | undefined => this.lastSeen;
+	saw = (revision: number): void => {
+		this.lastSeen = revision;
+	};
+
+	/** Lets it take every step there is. */
+	async settle(): Promise<void> {
+		for (let step = 0; step < 12; step++) {
+			this.#follower.step(this.server, this.#here(), this.isTold);
+			await Promise.resolve();
+			await Promise.resolve();
+			mock.timers.tick(200);
+		}
+	}
+	/** The person opens, or goes to, a tab. */
+	press(id: string): void {
+		if (!this.tabs.some((each) => each.id === id)) this.tabs.push({ id, name: id, unseen: false });
+		this.front = id;
+		this.at = id;
+	}
+	#here(): Here {
+		return {
+			tabs: [...this.tabs],
+			at: this.at,
+			phone: false,
+			visible: this.front === undefined ? [] : [this.front],
+			isWrittenIn: (id) => this.writtenIn === id,
+		};
+	}
+}
+
+let page: TestPage;
+beforeEach(() => {
+	mock.timers.reset();
+	mock.timers.enable({ apis: ["Date"] });
+	page = new TestPage();
+});
+
+describe("a page's first look at a chat", () => {
+	it("GIVEN an agent arranged it before any page came WHEN the page has tabs from before THEN they join, behind the agent's", async () => {
+		page.server = { ...SHOWN, joined: false };
+		page.tabs = [{ id: "old", name: "old", unseen: false }];
+		page.front = "old";
+
+		await page.settle();
+
+		assert.deepEqual(
+			page.server.tabs.map(({ id }) => id),
+			["guide", "plate", "old"],
+		);
+		assert.deepEqual({ server: page.server.front, here: page.front }, { server: "plate", here: "plate" });
+	});
+
+	it("GIVEN the chat was joined WHEN another device has older tabs THEN they make way", async () => {
+		page.server = SHOWN;
+		page.tabs = [{ id: "old", name: "old", unseen: false }];
+
+		await page.settle();
+
+		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["guide", "plate"]);
+	});
+
+	it("GIVEN a link to a tab that is open WHEN nothing changed since the last visit THEN the person stays at it", async () => {
+		page.server = SHOWN;
+		page.lastSeen = 3;
+		page.tabs = ["guide", "plate"].map((id) => ({ id, name: id, unseen: false }));
+		page.press("guide");
+
+		await page.settle();
+
+		assert.deepEqual({ server: page.server.front, here: page.front }, { server: "guide", here: "guide" });
+	});
+
+	it("GIVEN a page left at one tab WHEN an agent has put another in front since THEN that one is in front", async () => {
+		page.server = SHOWN;
+		page.lastSeen = 2;
+		page.tabs = ["guide", "plate"].map((id) => ({ id, name: id, unseen: false }));
+		page.press("guide");
+
+		await page.settle();
+
+		assert.equal(page.front, "plate");
+	});
+});
+
+describe("a page that follows", () => {
+	beforeEach(async () => {
+		page.server = SHOWN;
+		await page.settle();
+		page.sent = [];
+	});
+
+	it("GIVEN a person's tab WHEN the link drops before it is told THEN it is told later, not closed", async () => {
+		page.isCutOff = true;
+		page.press("notes");
+		await page.settle();
+		page.isCutOff = false;
+		await page.settle();
+
+		assert.deepEqual(page.server.tabs.at(-1), { id: "notes", name: "notes", by: "person" });
+		page.server = changed(page.server, { close: ["guide"] });
+		await page.settle();
+		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["notes", "plate"]);
+	});
+
+	it("GIVEN a file that only opens here WHEN it becomes the front one THEN it isn't closed to bring it forward", async () => {
+		page.opensOnlyHere = ["side:file"];
+		page.press("side:file");
+		await page.settle();
+		page.at = undefined;
+		page.server = changed(page.server, { open: [tab("new")] });
+		await page.settle();
+		page.server = changed(page.server, { front: "side:file" });
+
+		await page.settle();
+
+		assert.ok(page.tabs.some(({ id }) => id === "side:file"));
+		assert.ok(page.server.tabs.some(({ id }) => id === "side:file"));
+	});
+
+	it("GIVEN an agent's tab that was looked at before the page could tell WHEN it is told THEN it is still the agent's", async () => {
+		page.isCutOff = true;
+		page.press("notes");
+		await page.settle();
+		page.tabs.push({ id: "terminal", name: "terminal", unseen: true });
+		await page.settle();
+		page.tabs = page.tabs.map((each) => ({ ...each, unseen: false }));
+		page.isCutOff = false;
+
+		await page.settle();
+
+		assert.equal(page.server.tabs.find(({ id }) => id === "terminal")?.by, "agent");
+	});
+
+	it("GIVEN the server forgot the page WHEN the link is back THEN it tells again what it shows", async () => {
+		const before = page.told.length;
+		page.isTold = false;
+
+		await page.settle();
+
+		assert.ok(page.told.length > before);
+		assert.deepEqual(page.told.at(-1), page.told[before - 1]);
+	});
+
+	it("GIVEN nothing changed WHEN it looks again and again THEN it changes nothing", async () => {
+		await page.settle();
+
+		assert.deepEqual(page.sent, []);
+	});
+});

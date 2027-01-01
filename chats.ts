@@ -121,6 +121,10 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 			);
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
+				change: async (change, ctx) => {
+					await store.change({ session, change }, ctx);
+					return null;
+				},
 				arrange: async (change, ctx) => {
 					const now = arrangementIn(stored.value);
 					const kept = (change.close ?? []).flatMap((id): { id: string; why: Stays }[] => {
@@ -172,6 +176,7 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 			const shown = self.get(ShownViews, {});
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
+				isTold: self.derive([shown.byPage], ([byPage]) => Object.hasOwn(byPage, page)),
 				change: async (change, ctx) => (await store.change({ session, change }, ctx)).after.revision,
 				show: (view, ctx) => shown.show({ page, view }, ctx),
 			};

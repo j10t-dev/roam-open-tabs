@@ -17,27 +17,36 @@ export type Here = {
 
 /** What a follower does on its page and asks of the server. */
 export type Page = {
-	/** Whether this page can open tab `id` at all: an open file's tab only opens where it was opened. */
+	/** Whether this page can open tab `id` at all: an open file's tab only opens where a person opens it. */
 	canOpen(id: string): boolean;
 	/** Opens tab `id`, or goes to it where it is open; without `focus`, never moving where the person is. */
 	open(id: string, options: { readonly focus: boolean }): void;
 	close(ids: readonly string[]): void;
+	/** Answers the revision it made; rejects when it didn't arrive. */
 	change(change: Change): Promise<number>;
-	show(view: PageView): void;
+	/** Rejects when it didn't arrive. */
+	show(view: PageView): Promise<void>;
 	/** Calls `step` again in `ms`, once. */
 	again(ms: number): void;
+	/** The last revision this device showed. */
+	seen(): number | undefined;
+	saw(revision: number): void;
 };
 
 /** How long what the follower did may take to show before the page is taken as it is. */
 const SETTLES_MS = 1000;
-/** How often it looks whether the person has finished writing. */
+/** How often it looks whether the person has finished writing, or the server can be reached. */
 const LOOKS_AGAIN_MS = 1500;
+
+/** The tabs and the front one as last agreed with the server; what differs from them since, somebody did here. */
+type Known = { readonly ids: readonly string[]; readonly front: string | null };
 
 export class Follower {
 	readonly #page: Page;
-	/** The tabs and the front one as last agreed with the server; what differs from them since, somebody did here. */
-	#known: { readonly ids: readonly string[]; readonly front: string | null } | undefined;
+	#known: Known | undefined;
 	#followed = -1;
+	/** The revision whose front tab it has brought forward, or left behind for a reason. */
+	#broughtFor = -1;
 	#answered = 0;
 	#sending = false;
 	#settlesUntil: number | undefined;
@@ -45,6 +54,8 @@ export class Follower {
 	#kept: readonly string[] = [];
 	/** The revision that took those back into the arrangement. */
 	#keptAt: number | undefined;
+	/** Tabs that came without being shown to anybody: agents', through Roam's own open. */
+	#agents: readonly string[] = [];
 	#told = "";
 
 	constructor(page: Page) {
@@ -52,7 +63,9 @@ export class Follower {
 	}
 
 	/** Takes the next step there is, given the page and the server as they are now. */
-	step(arrangement: Arrangement, here: Here): void {
+	step(arrangement: Arrangement, here: Here, isTold: boolean): void {
+		if (!isTold) this.#told = "";
+		this.#agents = here.tabs.filter(({ id, unseen }) => unseen || this.#agents.includes(id)).map(({ id }) => id);
 		// An answer on its way: what the server holds doesn't have it yet.
 		if (this.#sending || arrangement.revision < this.#answered) return;
 		if (this.#settlesUntil !== undefined) {
@@ -60,15 +73,18 @@ export class Follower {
 			this.#settlesUntil = undefined;
 			this.#known = { ids: this.#known?.ids ?? [], front: this.#frontOf(here) };
 		}
-		const mine = this.#known === undefined ? firstChange(arrangement, here) : this.#changeSince(here);
-		this.#know(here);
+
+		const before = this.#known;
+		const mine = before === undefined ? this.#firstChange(arrangement, here) : this.#changeSince(before, here);
+		this.#known = { ids: idsOf(here), front: this.#frontOf(here) };
 		if (mine !== undefined) {
-			this.#send(mine);
+			this.#send(mine, before);
 			return;
 		}
+
 		const came = arrangement.revision === this.#followed ? "nothing" : this.#follow(arrangement, here);
 		if (came !== "waits") this.#followed = arrangement.revision;
-		if (came === "changes") {
+		if (came === "changes" || (came === "nothing" && this.#bringsForward(arrangement, here))) {
 			this.#settlesUntil = Date.now() + SETTLES_MS;
 			this.#page.again(50);
 			return;
@@ -76,22 +92,37 @@ export class Follower {
 		const gone = this.#kept.filter((id) => !arrangement.tabs.some((tab) => tab.id === id));
 		const open = here.tabs.filter(({ id }) => gone.includes(id)).map(({ id, name }) => tab(id, name, "agent"));
 		if (open.length > 0) {
-			this.#send({ open, front: null }, (revision) => {
+			this.#send({ open, front: null }, this.#known, (revision) => {
 				this.#keptAt = revision;
 			});
 			return;
 		}
 		this.#show(arrangement, here, came === "waits");
 		if (came === "waits") this.#page.again(LOOKS_AGAIN_MS);
+		else this.#page.saw(arrangement.revision);
 	}
 
-	/** What somebody did here since the last step: a tab nobody was shown yet is an agent's, through Roam's own open. */
-	#changeSince(here: Here): Change | undefined {
-		const known = this.#known!;
+	/** What a page brings with it: all it has, for a chat no page joined yet; else only the tab a link led to. */
+	#firstChange({ tabs, front, revision, joined }: Arrangement, here: Here): Change | undefined {
+		const isNew = ({ id }: { readonly id: string }): boolean => !tabs.some((each) => each.id === id);
+		const at = here.tabs.find(({ id }) => id === here.at);
+		if (!joined) {
+			const open = here.tabs.filter(isNew).map(({ id, name }) => tab(id, name, "agent"));
+			return { open, front: at?.id ?? (revision === 0 ? (here.visible[0] ?? null) : null), joined: true };
+		}
+		if (at === undefined || at.id === front) return undefined;
+		if (isNew(at)) return { open: [tab(at.id, at.name, "person")] };
+		// A page left at this tab comes back to it too: then what an agent put in front since goes first.
+		const seen = this.#page.seen();
+		return seen === undefined || revision <= seen ? { front: at.id } : undefined;
+	}
+
+	/** What somebody did here since `known`. */
+	#changeSince(known: Known, here: Here): Change | undefined {
 		const ids = idsOf(here);
 		const open = here.tabs
 			.filter(({ id }) => !known.ids.includes(id))
-			.map(({ id, name, unseen }) => tab(id, name, unseen ? "agent" : "person"));
+			.map(({ id, name }) => tab(id, name, this.#agents.includes(id) ? "agent" : "person"));
 		const close = known.ids.filter((id) => !ids.includes(id));
 		const front = this.#frontOf(here);
 		const moved = front !== known.front && front !== null;
@@ -99,46 +130,42 @@ export class Follower {
 		return { open, close, front: moved ? front : null };
 	}
 
-	/** Makes `arrangement` here; `waits` where that would cover what the person wrote. */
+	/** Closes and opens here what `arrangement` says; `waits` where that would cover what the person wrote. */
 	#follow({ revision, tabs, front }: Arrangement, here: Here): "nothing" | "changes" | "waits" {
-		const has = (id: string): boolean => here.tabs.some((each) => each.id === id);
-		const missing = tabs.map(({ id }) => id).filter((id) => !has(id) && this.#page.canOpen(id));
-		const written = here.visible.find((id) => id !== front && here.isWrittenIn(id));
 		const extra = idsOf(here).filter((id) => !tabs.some((each) => each.id === id));
-		const keeping = extra.filter((id) => here.isWrittenIn(id));
-		if (revision !== this.#keptAt) this.#kept = keeping;
-		const closing = extra.filter((id) => !keeping.includes(id));
-		if (closing.length > 0) {
-			this.#page.close(closing);
-			this.#known = { ids: idsOf(here).filter((id) => !closing.includes(id)), front: this.#known?.front ?? null };
-		}
-		// A tab opened while the person is at the chat covers the one in front, and what was typed there is gone.
-		if (written !== undefined && here.at === undefined && !here.phone && missing.length > 0) return "waits";
-		for (const id of missing) if (id !== front) this.#page.open(id, { focus: false });
+		const written = extra.filter((id) => here.isWrittenIn(id));
+		if (revision !== this.#keptAt) this.#kept = written;
+		const closing = extra.filter((id) => !written.includes(id));
+		const left = idsOf(here).filter((id) => !closing.includes(id));
+		if (closing.length > 0) this.#page.close(closing);
+		this.#known = { ids: left, front: this.#known?.front ?? null };
 
-		const isReading = here.at !== undefined && here.at !== front && !closing.includes(here.at);
-		const mayFront = !here.phone && written === undefined;
-		// At the chat, each tab opened comes before the others.
-		const isBehind = front !== null && (!here.visible.includes(front) || (!isReading && missing.length > 0));
-		let moves = false;
-		if (front !== null && missing.includes(front)) {
-			this.#page.open(front, { focus: mayFront && isReading });
-		} else if (front !== null && has(front) && mayFront && isBehind) {
-			moves = isReading || !here.isWrittenIn(front);
-			if (isReading) this.#page.open(front, { focus: true });
-			else if (!here.isWrittenIn(front)) {
-				// Roam brings an open tab forward only together with the cursor; a new one comes to the front without it.
-				this.#page.close([front]);
-				this.#page.open(front, { focus: false });
-			}
-		}
-		const ids = [...idsOf(here).filter((id) => !closing.includes(id)), ...missing];
-		this.#known = { ids, front: this.#known?.front ?? null };
-		return moves || closing.length > 0 || missing.length > 0 ? "changes" : "nothing";
+		const missing = tabs.map(({ id }) => id).filter((id) => !left.includes(id) && this.#page.canOpen(id));
+		// At the chat, a tab that opens covers the one in front, and what was typed there is gone.
+		const wouldCover = here.visible.some((id) => id !== front && here.isWrittenIn(id));
+		if (missing.length > 0 && wouldCover && here.at === undefined && !here.phone) return "waits";
+		// The front one last: at the chat, each tab that opens comes before the others.
+		const opening = [...missing.filter((id) => id !== front), ...missing.filter((id) => id === front)];
+		for (const id of opening) this.#page.open(id, { focus: false });
+		this.#known = { ids: [...left, ...missing], front: this.#known.front };
+		return closing.length + missing.length > 0 ? "changes" : "nothing";
 	}
 
-	#know(here: Here): void {
-		this.#known = { ids: idsOf(here), front: this.#frontOf(here) };
+	/** Brings the front tab forward where it is behind, once per revision. Answers whether it did. */
+	#bringsForward({ revision, front }: Arrangement, here: Here): boolean {
+		if (this.#broughtFor === revision) return false;
+		this.#broughtFor = revision;
+		if (front === null || here.phone || here.visible.includes(front)) return false;
+		if (!idsOf(here).includes(front) || !this.#page.canOpen(front)) return false;
+		if (here.visible.some((id) => here.isWrittenIn(id))) return false;
+		if (here.at !== undefined) this.#page.open(front, { focus: true });
+		else {
+			if (here.isWrittenIn(front)) return false;
+			// Roam brings an open tab forward only together with the cursor; a new one comes to the front without it.
+			this.#page.close([front]);
+			this.#page.open(front, { focus: false });
+		}
+		return true;
 	}
 
 	/** The tab in front here. At the chat on a phone none can be seen: the one before stays it. */
@@ -149,43 +176,43 @@ export class Follower {
 		return visible[0] ?? before;
 	}
 
-	#send(change: Change, made?: (revision: number) => void): void {
+	/** Sends `change`; where it doesn't arrive, all is as `before` and the next step finds it again. */
+	#send(change: Change, before: Known | undefined, made?: (revision: number) => void): void {
 		this.#sending = true;
-		const done = (revision: number): void => {
-			this.#answered = revision;
-			made?.(revision);
-			this.#sending = false;
-			this.#page.again(0);
-		};
-		// Refused or cut off: the server's word holds, and the next step follows it.
-		this.#page.change(change).then(done, () => done(0));
+		this.#page.change(change).then(
+			(revision) => {
+				this.#sending = false;
+				this.#answered = revision;
+				made?.(revision);
+				this.#page.again(0);
+			},
+			() => {
+				this.#sending = false;
+				this.#known = before;
+				this.#page.again(LOOKS_AGAIN_MS);
+			},
+		);
 	}
 
 	#show({ revision, front }: Arrangement, here: Here, waits: boolean): void {
-		const isFrontSeen = front !== null && here.visible.includes(front);
+		const isSeen = front !== null && here.visible.includes(front);
+		const isElsewhere = front !== null && !idsOf(here).includes(front) && !this.#page.canOpen(front);
 		const view: PageView = {
 			revision,
 			phone: here.phone,
 			visible: [...here.visible],
-			writingIn: (isFrontSeen ? undefined : here.visible.find((id) => here.isWrittenIn(id))) ?? null,
-			waits,
+			writingIn: (isSeen ? undefined : here.visible.find((id) => here.isWrittenIn(id))) ?? null,
+			front: waits ? "waits" : isElsewhere ? "elsewhere" : "open",
 			kept: [...this.#kept],
 		};
 		const told = JSON.stringify(view);
 		if (told === this.#told) return;
 		this.#told = told;
-		this.#page.show(view);
+		this.#page.show(view).catch(() => {
+			this.#told = "";
+			this.#page.again(LOOKS_AGAIN_MS);
+		});
 	}
-}
-
-/** What a page brings with it: everything, for a chat nobody arranged yet; else only a tab a link led straight to. */
-function firstChange(arrangement: Arrangement, { tabs, at }: Here): Change | undefined {
-	if (arrangement.revision === 0) {
-		if (tabs.length === 0) return undefined;
-		return { open: tabs.map(({ id, name }) => tab(id, name, "agent")), ...(at === undefined ? {} : { front: at }) };
-	}
-	const led = tabs.find(({ id }) => id === at && !arrangement.tabs.some((each) => each.id === id));
-	return led && { open: [tab(led.id, led.name, "person")] };
 }
 
 function idsOf({ tabs }: Here): readonly string[] {

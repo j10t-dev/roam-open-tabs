@@ -1,7 +1,15 @@
 // A page that has a chat open, following the chat's arrangement: what it shows, what people change there.
 
-import type { SessionId } from "@earendil-works/pi-roam/v1";
-import { useAction, useHeld, useNarrowViewport, useRegistry } from "@earendil-works/pi-roam/v1/web";
+import { int, nullable, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import {
+	plugin,
+	slotOf,
+	useAction,
+	useHeld,
+	useHost,
+	useNarrowViewport,
+	useRegistry,
+} from "@earendil-works/pi-roam/v1/web";
 import { type SessionTabs, useSessionTabs } from "@earendil-works/pi-roam/v1/web/coding";
 import type { PaneId } from "@earendil-works/pi-roam/v1/web/layout";
 import { useMainConversation } from "@earendil-works/pi-roam/v1/web/sessions";
@@ -18,9 +26,16 @@ import { isBeingWrittenIn, type TypedFields, useTypedFields } from "./being-writ
 import { type ChatTabs, tabsOverChat, tellChatTabs, useToldTabs } from "./chat-tabs.ts";
 import { ChatPage } from "./contract.ts";
 import { Follower, type Here, type Page } from "./follower.ts";
+import { openTabsPlugin } from "./plugin.ts";
 import { openerOf } from "./tab-opener.ts";
 
-const READ = ["arrangement"] as const;
+const READ = ["arrangement", "isTold"] as const;
+
+/** The last revision this device showed of each chat. */
+const Seen = plugin(openTabsPlugin.name).pageSlot<number | null>("seen", {
+	initial: null,
+	stored: { version: 1, schema: nullable(int()) },
+});
 
 /** Draws nothing: follows the arrangement while the chat's screen is on the page, whatever tab is in front. */
 export function FollowArrangement({ session }: SideCommandsProps<undefined>) {
@@ -40,15 +55,18 @@ type FollowingProps = {
 function Following({ session, side, parts }: FollowingProps) {
 	const [page] = useState(() => crypto.randomUUID());
 	const hold = useHeld(ChatPage, { session, page }, READ);
-	const arrangement = hold.kind === "ready" ? hold.held.data.arrangement : undefined;
-	const server = hold.kind === "ready" ? hold.held.plain : undefined;
+	const held = hold.kind === "ready" ? hold.held : undefined;
+	const arrangement = held?.data.arrangement;
+	const isTold = held?.data.isTold === true;
 	const told = useToldTabs(session);
 	const phone = useNarrowViewport();
 	const typed = useTypedFields();
-	const { overlap } = useAction();
+	// On the page's own reference: it is kept until a change is through, also when the person leaves the chat.
+	const { overlap } = useAction(held);
+	const host = useHost();
 	const [step, again] = useReducer((count: number) => count + 1, 0);
 
-	const now = { told, server, side, parts };
+	const now = { told, server: held?.plain, side, parts, overlap };
 	const latest = useRef(now);
 	useLayoutEffect(() => {
 		latest.current = now;
@@ -62,12 +80,18 @@ function Following({ session, side, parts }: FollowingProps) {
 			open: (id, options) => openerOf(id, latest.current.parts)?.(latest.current.side, options),
 			close: (ids) => tabs()?.close(ids.map(paneOf)),
 			change: async (change) => {
-				const sent = await overlap(async (context) => latest.current.server?.change(change, context));
-				if (sent.kind !== "done" || sent.value === undefined)
-					throw new Error("open-tabs: the change didn't arrive");
-				return sent.value;
+				const sent = await latest.current.overlap(async (context) =>
+					latest.current.server?.change(change, context),
+				);
+				if (sent.kind === "done" && sent.value !== undefined) return sent.value;
+				throw new Error("open-tabs: the change didn't arrive");
 			},
-			show: (view) => void overlap(async (context) => latest.current.server?.show(view, context)),
+			show: async (view) => {
+				const sent = await latest.current.overlap(async (context) => latest.current.server?.show(view, context));
+				if (sent.kind !== "done") throw new Error("open-tabs: what the page shows didn't arrive");
+			},
+			seen: () => slotOf(host, Seen, session).read() ?? undefined,
+			saw: (revision) => void slotOf(host, Seen, session).set(revision),
 			again: (ms) => {
 				clearTimeout(timer.current);
 				timer.current = setTimeout(again, ms);
@@ -80,8 +104,13 @@ function Following({ session, side, parts }: FollowingProps) {
 	useEffect(() => {
 		const tabs = told ?? tabsOver(session);
 		if (arrangement === undefined || tabs === undefined) return;
-		follower.step(arrangement, hereOf(session, tabs, phone, typed.current));
-	}, [session, arrangement, told, phone, typed, follower, step]);
+		try {
+			follower.step(arrangement, hereOf(session, tabs, phone, typed.current), isTold);
+		} catch (error) {
+			// Thrown here it would take the whole chat off the page.
+			reportError("open-tabs: this page can't follow the chat's tabs", error);
+		}
+	}, [session, arrangement, isTold, told, phone, typed, follower, step]);
 	return null;
 }
 

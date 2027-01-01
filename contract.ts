@@ -41,8 +41,11 @@ export const PageView = obj({
 	visible: arr(TabId),
 	/** The tab with the cursor in it, or with something typed and not sent. */
 	writingIn: nullable(TabId),
-	/** Whether the front tab isn't open there yet, as opening it would cover what the person wrote. */
-	waits: bool(),
+	/**
+	 * The arrangement's front tab there: `open`, in front or behind; `waits` while opening it would cover what the
+	 * person wrote; `elsewhere`, as it only opens where a person opened it.
+	 */
+	front: oneOf("open", "waits", "elsewhere"),
 	/** Tabs it was to close and didn't, as the person is writing in them. */
 	kept: arr(TabId),
 });
@@ -56,6 +59,8 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 	admission: obj({}),
 	state: { arrangement: Arrangement },
 	methods: {
+		/** Makes `change` and waits for nobody. */
+		change: method(Change),
 		/** Makes `change` and waits for the pages that have the chat open to follow; an empty one only looks. */
 		arrange: method(
 			Change,
@@ -79,7 +84,8 @@ export const ChatPage = openTabsPlugin.remote(
 		params: { session: SessionId, page: str() },
 		hostAddress: () => Server(),
 		admission: obj({}),
-		state: { arrangement: Arrangement },
+		/** `isTold`: whether the server knows what this page shows. It forgets when Roam or the link starts anew. */
+		state: { arrangement: Arrangement, isTold: bool() },
 		methods: {
 			/** What the person did, or Roam itself. Answers the revision it made. */
 			change: method(Change, int()),

@@ -1,20 +1,21 @@
 // What an agent is told, and may pass on: where the tab really is.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { PageView } from "../contract.ts";
 import { answerOf, type Outcome } from "../words.ts";
 
 const GUIDE = { id: "guide", name: "Guide", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
 const NOBODY: Outcome = {
-	arrangement: { revision: 2, tabs: [NOTES, GUIDE], front: "guide" },
+	arrangement: { revision: 2, tabs: [NOTES, GUIDE], front: "guide", joined: true },
 	pages: [],
 	silent: 0,
 	notLoaded: 0,
 	closed: [],
 	kept: [],
 };
-const COMPUTER = { revision: 2, phone: false, visible: ["guide"], writingIn: null, waits: false, kept: [] };
-const PHONE = { revision: 2, phone: true, visible: [], writingIn: null, waits: false, kept: [] };
+const COMPUTER: PageView = { revision: 2, phone: false, visible: ["guide"], writingIn: null, front: "open", kept: [] };
+const PHONE: PageView = { revision: 2, phone: true, visible: [], writingIn: null, front: "open", kept: [] };
 const say = (outcome: Partial<Outcome>): string => answerOf({ ...NOBODY, ...outcome }).say;
 
 describe("where the front tab is", () => {
@@ -44,6 +45,20 @@ describe("where the front tab is", () => {
 		);
 	});
 
+	it("GIVEN a phone that shows another tab WHEN told THEN it isn't said to show the chat", () => {
+		assert.match(
+			say({ pages: [{ ...PHONE, visible: ["notes"] }] }),
+			/^On the phone they have open "Notes" is in front:/,
+		);
+	});
+
+	it("GIVEN a file another device opened WHEN told THEN it is not promised here", () => {
+		assert.equal(
+			say({ pages: [{ ...COMPUTER, visible: [], front: "elsewhere" }] }),
+			'"Guide" only shows on the page where it was opened.',
+		);
+	});
+
 	it("GIVEN a computer and a phone WHEN told THEN both are", () => {
 		assert.match(say({ pages: [COMPUTER, PHONE] }), /in front on the page they have open now\. On the phone/);
 	});
@@ -57,7 +72,7 @@ describe("where the front tab is", () => {
 
 	it("GIVEN opening it would cover what they wrote WHEN told THEN it is not said to be open yet", () => {
 		assert.equal(
-			say({ pages: [{ ...COMPUTER, visible: ["notes"], writingIn: "notes", waits: true }] }),
+			say({ pages: [{ ...COMPUTER, visible: ["notes"], writingIn: "notes", front: "waits" }] }),
 			'"Guide" comes to the front once they have finished writing in "Notes".',
 		);
 	});
@@ -84,7 +99,10 @@ describe("where the front tab is", () => {
 	});
 
 	it("GIVEN nothing is open WHEN told THEN that is said", () => {
-		assert.equal(say({ arrangement: { revision: 3, tabs: [], front: null } }), "Nothing is open beside this chat.");
+		assert.equal(
+			say({ arrangement: { revision: 3, tabs: [], front: null, joined: true } }),
+			"Nothing is open beside this chat.",
+		);
 	});
 });
 

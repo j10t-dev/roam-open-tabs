@@ -51,19 +51,24 @@ export function arrange(session: SessionId, { open = [], close, front }: Asked, 
 	}, context);
 }
 
+/** Keeps `thing`, which something has just shown, as the front tab beside `session`'s chat. */
+export async function keep(session: SessionId, thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<void> {
+	await (await ctx.get(Chat, { session })).change({ open: [await tabOf(thing, session, ctx)] }, ctx);
+}
+
 /** The tab of `thing` under its name; refused when the session's agents can't reach it. */
-export async function tabOf(thing: ThingId, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<Tab> {
+async function tabOf(thing: ThingId, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<Tab> {
 	const home = (await ctx.get(ThingPlace, { thing }).catch(() => undefined))?.workspace.value;
 	const name = (await nameFrom(session, thing, ctx)) ?? (home && (await nameFrom(home, thing, ctx)));
 	if (name === undefined) throw forbidden(`open-tabs: ${thing} is no thing you can reach, and no tab that is open`);
 	return { id: thing, name, by: "agent" };
 }
 
-/** What agents call `tab`: its thing's name as it is now, and no name of one they may not see. */
+/** What agents call `tab`: its thing's name as it is now, and no name of one they can't reach. */
 async function nameNow({ id, name }: Tab, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
 	if (id.startsWith("side:")) return name;
 	const thing = await tabOf(id as ThingId, session, ctx).catch(() => undefined);
-	return thing?.name ?? "something only they can see";
+	return thing?.name ?? "something you can't reach";
 }
 
 /** `thing`'s name as the agents see it from `workspace`; none where they aren't let in on it. */

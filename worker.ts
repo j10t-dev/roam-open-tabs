@@ -4,6 +4,7 @@
 import {
 	agentTool,
 	arr,
+	type Context,
 	contribute,
 	defineFacet,
 	obj,
@@ -30,8 +31,8 @@ import {
 	switchesTools,
 	thingHarness,
 } from "@earendil-works/pi-roam/v1/worker/harness";
-import { arrange } from "./arrange.ts";
-import { type Tab, TabId } from "./arrangement.ts";
+import { arrange, keep } from "./arrange.ts";
+import { TabId } from "./arrangement.ts";
 import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 import { Answer, answerOf } from "./words.ts";
@@ -85,31 +86,29 @@ export default defineFacet((host, self) => {
 			return done;
 		};
 		part.onLive(async (ctx) => {
-			await shown.on(
-				({ value: { thing } }) => inTurn(async () => void (await arrange(session, { open: [thing] }, ctx))),
-				ctx,
-			);
+			await shown.on(({ value: { thing } }) => inTurn(() => keep(session, thing, ctx)), ctx);
 			await untilAborted(ctx);
 		});
-		/** Where the last thing shown by each running script ended up, by the script's call. */
-		const saidIn = new Map<string, string>();
+		const whereItIs = async (context: Context): Promise<string> => {
+			await before;
+			return answerOf(await arrange(session, {}, context)).say;
+		};
+		/** The running scripts that showed something, by their calls. */
+		const showing = new Set<string>();
 		part.contribute(HarnessPlugins, [
 			defineExtension({
 				name: openTabsPlugin.id("true-answer"),
 				hooks: [
 					hook(ToolTask, {
 						afterTool: async (call, result, _api, context) => {
-							if (call.name === ROAM_OPEN && !result.isError) {
-								// Cast: Roam's tool checked its arguments before it ran.
-								const { thing } = call.arguments as { thing: Tab["id"] };
-								const { say } = answerOf(await inTurn(() => arrange(session, { open: [thing] }, context)));
-								if (call.parent === undefined) return withLine(result, say);
-								saidIn.set(call.parent.callId, say);
+							const shows = call.name === ROAM_OPEN && !result.isError;
+							if (shows && call.parent !== undefined) {
+								// A script gets exactly what Roam's tool declares: the truth goes under the script's own output.
+								showing.add(call.parent.callId);
+								return undefined;
 							}
-							// A script gets exactly what Roam's tool declares: the truth goes under the script's own output.
-							const say = saidIn.get(call.id);
-							saidIn.delete(call.id);
-							return say === undefined ? undefined : withLine(result, say);
+							if (!shows && !showing.delete(call.id)) return undefined;
+							return withLine(result, await whereItIs(context));
 						},
 					}),
 				],

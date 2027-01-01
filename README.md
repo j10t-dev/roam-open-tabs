@@ -29,9 +29,10 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - On a device that didn't have a tab yet, the one in front stands last in the row.
 - A terminal or the browser an agent opens while nobody is there isn't kept: Roam tells only open pages of those. An open file is kept, but shows only on the device where it was opened.
 - The first page that shows a chat after the install brings its tabs along, and nobody knows who opened them: the agent may close them. Another device's older tabs then make way for the arrangement. Closing a tab loses nothing, what it showed is still there.
-- A tab brought to the front is drawn anew. A 3D view forgets the angle it was turned to.
+- A tab brought to the front is drawn anew: a 3D view forgets the angle it was turned to, and Terminals goes back to the newest one.
+- One chat has one arrangement: with several people in it, each moves the others' tabs too.
 - A page can't look inside an HTML widget. Text typed there counts only while the cursor is in it.
-- The page of someone who may only read a chat is left as it is.
+- The page of someone who may only read a chat is left as it is. The agent is then told to have it reloaded, which doesn't help.
 - It reads marks of Roam's page that aren't part of its plugin interface: `data-coding-session` and `data-coding-view` on a chat's screen and its views, the row of tabs (`data-pane-tab`) while another tab covers the chat, and a thing's pane being named `thing:<id>`. Run the tests after an update of Roam: they check this in a real page.
 
 ## For agents

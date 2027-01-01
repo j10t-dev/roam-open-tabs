@@ -52,15 +52,20 @@ function whereFrontIs({ arrangement, pages, silent, notLoaded }: Outcome): reado
 	if (notLoaded > 0) said.push("A page with this chat has to be reloaded before it follows. Ask them to reload it.");
 	if (pages.some(({ visible }) => visible.includes(front)))
 		said.push(`${tab} is in front on the page they have open now.`);
-	if (behind?.waits === true) {
+	if (behind?.front === "elsewhere") {
+		said.push(`${tab} only shows on the page where it was opened.`);
+	} else if (behind?.front === "waits") {
 		const where = behind.writingIn === null ? "another tab" : quoted(arrangement, behind.writingIn);
 		said.push(`${tab} comes to the front once they have finished writing in ${where}.`);
 	} else if (behind !== undefined) {
 		const why = behind.writingIn === null ? "" : `: they are writing in ${quoted(arrangement, behind.writingIn)}`;
 		said.push(`${tab} is open but not in front${why}. It is one press away, in the row of tabs beside the chat.`);
 	}
-	if (pages.some(({ phone, visible }) => phone && !visible.includes(front))) {
-		said.push(`On the phone they have open the chat stays in front: ${tab} is one tap away, in the row above it.`);
+	const onPhone = pages.find(({ phone, visible }) => phone && !visible.includes(front));
+	if (onPhone !== undefined) {
+		const [other] = onPhone.visible;
+		const shows = other === undefined ? "the chat stays" : `${quoted(arrangement, other)} is`;
+		said.push(`On the phone they have open ${shows} in front: ${tab} is one tap away, in the row above it.`);
 	}
 	if (silent > 0) said.push(`A page with this chat is asleep: ${tab} will be in front there when it wakes.`);
 	if (pages.length + silent + notLoaded === 0) {

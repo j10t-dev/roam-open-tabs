@@ -6,15 +6,25 @@ import { type Arrangement, changed, UNKNOWN } from "../arrangement.ts";
 const OLD = { id: "old", name: "Old", by: "agent" } as const;
 const NEW = { id: "new", name: "New", by: "agent" } as const;
 const NOTES = { id: "notes", name: "Notes", by: "person" } as const;
-const SHOWN: Arrangement = { revision: 4, tabs: [OLD, NOTES, NEW], front: "new" };
+const SHOWN: Arrangement = { revision: 4, tabs: [OLD, NOTES, NEW], front: "new", joined: true };
 
 describe("changing what is open", () => {
 	it("GIVEN nothing known yet WHEN two tabs are opened THEN they stand in order, the last one in front", () => {
-		assert.deepEqual(changed(UNKNOWN, { open: [OLD, NEW] }), { revision: 1, tabs: [OLD, NEW], front: "new" });
+		assert.deepEqual(changed(UNKNOWN, { open: [OLD, NEW] }), {
+			revision: 1,
+			tabs: [OLD, NEW],
+			front: "new",
+			joined: false,
+		});
 	});
 
 	it("GIVEN the front tab WHEN it is closed THEN the last one left is in front", () => {
-		assert.deepEqual(changed(SHOWN, { close: ["new"] }), { revision: 5, tabs: [OLD, NOTES], front: "notes" });
+		assert.deepEqual(changed(SHOWN, { close: ["new"] }), {
+			revision: 5,
+			tabs: [OLD, NOTES],
+			front: "notes",
+			joined: true,
+		});
 	});
 
 	it("GIVEN a tab behind WHEN it is brought forward THEN the order stays", () => {
@@ -27,6 +37,7 @@ describe("changing what is open", () => {
 			revision: 5,
 			tabs: [OLD, NOTES, NEW, plate],
 			front: "new",
+			joined: true,
 		});
 	});
 
