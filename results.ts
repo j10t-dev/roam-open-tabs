@@ -3,8 +3,12 @@
 import { arr, bool, obj, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 import { type PageTab, type Stays, TabId } from "./contract.ts";
 
-/** The tabs of each page that answered, and how many pages show the chat but didn't answer. */
-export type PagesTabs = { readonly pages: readonly (readonly PageTab[])[]; readonly silent: number };
+/** The tabs of each page that answered, and how many that show the chat didn't, or haven't this plugin yet. */
+export type PagesTabs = {
+	readonly pages: readonly (readonly PageTab[])[];
+	readonly silent: number;
+	readonly notLoaded: number;
+};
 
 const note = opt(str());
 export const ListResult = obj({
@@ -68,17 +72,25 @@ export function closeResult(ids: readonly string[], answers: PagesTabs): Static<
 	return { closed, kept, stillOpen, ...noteOf(answers) };
 }
 
-function whyNotFound({ pages, silent }: PagesTabs): string {
+function whyNotFound({ pages, silent, notLoaded }: PagesTabs): string {
 	if (silent > 0) return "No page that answered has it open.";
-	return pages.length === 0 ? NO_PAGE : "It isn't open.";
+	if (pages.length > 0) return "It isn't open.";
+	return notLoaded > 0 ? "The page that shows this chat has to be reloaded first." : NO_PAGE;
 }
 
-function noteOf({ pages, silent }: PagesTabs): { note?: string } {
-	if (silent > 0) {
-		return {
-			note: `${silent} of the pages that show this chat didn't answer: what they have open isn't known, and may be open still.`,
-		};
+function noteOf({ pages, silent, notLoaded }: PagesTabs): { note?: string } {
+	const notes: string[] = [];
+	if (notLoaded > 0) {
+		const show = notLoaded === 1 ? "1 page shows" : `${notLoaded} pages show`;
+		notes.push(`${show} this chat but can't list or close its tabs yet. Ask the person to reload the page.`);
 	}
-	if (pages.length > 0) return {};
-	return { note: `${NO_PAGE} What was open beside it is there again when the person comes back.` };
+	if (silent > 0) {
+		notes.push(
+			`${silent} of the pages that show this chat didn't answer: what they have open isn't known, and may be open still.`,
+		);
+	}
+	if (pages.length + silent + notLoaded === 0) {
+		notes.push(`${NO_PAGE} What was open beside it is there again when the person comes back.`);
+	}
+	return notes.length === 0 ? {} : { note: notes.join(" ") };
 }

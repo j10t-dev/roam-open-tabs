@@ -2,8 +2,8 @@
 // gathered. Nothing is stored.
 
 import { arr, type FacetHost, int, method, obj, type PiRoamPrincipal } from "@earendil-works/pi-roam/v1";
-import { admitBySessionAccess } from "@earendil-works/pi-roam/v1/worker";
-import { Ask, ChatPage, PageAnswer, PageTab, TabId } from "./contract.ts";
+import { admitBySessionAccess, WorkerRuntime } from "@earendil-works/pi-roam/v1/worker";
+import { Ask, ChatPage, OpenChats, PageAnswer, PageTab, TabId } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
 /** How long a page may take, asleep on a phone for one, before the agent is told that it didn't answer. */
@@ -15,7 +15,7 @@ export const ChatPages = openTabsPlugin.local("chat-pages", {
 	params: {},
 	members: {
 		asks: arr(Ask),
-		ask: method(obj({ close: arr(TabId) }), obj({ pages: arr(arr(PageTab)), silent: int() })),
+		ask: method(obj({ close: arr(TabId) }), obj({ pages: arr(arr(PageTab)), silent: int(), notLoaded: int() })),
 		answer: method(PageAnswer),
 	},
 });
@@ -27,6 +27,7 @@ export function serveChatPages(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(ChatPages, (_params, self) => {
 		const asks = self.writable<Ask[]>([]);
 		const held = host.references(ChatPage);
+		const { session } = self.registry(WorkerRuntime).value;
 		const waiting = new Map<number, Waiting>();
 		let last = 0;
 		let ended = false;
@@ -39,9 +40,11 @@ export function serveChatPages(host: FacetHost<PiRoamPrincipal>): void {
 		);
 		return {
 			asks: self.derive([asks], ([now]) => now),
-			ask: ({ close }) => {
+			ask: async ({ close }, ctx) => {
+				const open = (await ctx.get(OpenChats, { session })).pages.value;
 				const expected = held.value.length;
-				if (expected === 0) return Promise.resolve({ pages: [], silent: 0 });
+				const notLoaded = Math.max(0, open - expected);
+				if (expected === 0) return { pages: [], silent: 0, notLoaded };
 				const ask = ++last;
 				const pages: PageTab[][] = [];
 				return new Promise((resolve) => {
@@ -49,7 +52,7 @@ export function serveChatPages(host: FacetHost<PiRoamPrincipal>): void {
 						clearTimeout(timer);
 						waiting.delete(ask);
 						if (!ended) asks.set(asks.value.filter((each) => each.ask !== ask));
-						resolve({ pages, silent: expected - pages.length });
+						resolve({ pages, silent: expected - pages.length, notLoaded });
 					};
 					const timer = setTimeout(settle, WAIT_MS);
 					waiting.set(ask, { expected, pages, settle });

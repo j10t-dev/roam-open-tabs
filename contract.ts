@@ -9,6 +9,7 @@ import {
 	obj,
 	oneOf,
 	opt,
+	Server,
 	Session,
 	SessionId,
 	type Static,
@@ -60,3 +61,12 @@ export const ChatPage = openTabsPlugin.remote(
 	},
 	{ linger: false },
 );
+
+/** How many pages have the session's chat open, as Roam's own server knows it, with this plugin's half or without. */
+export const OpenChats = openTabsPlugin.remote("open-chats", {
+	version: 1,
+	params: { session: SessionId },
+	hostAddress: () => Server(),
+	admission: obj({}),
+	state: { pages: int({ min: 0 }) },
+});

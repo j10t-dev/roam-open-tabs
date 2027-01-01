@@ -1,7 +1,8 @@
 // The whole way in a real chat: a scripted agent opens, lists and closes tabs on a page a person is using.
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
-import { SIGN_IN_STORAGE } from "@earendil-works/pi-roam/v1";
+import { BACKGROUND_CONTEXT as context, SIGN_IN_STORAGE, until } from "@earendil-works/pi-roam/v1";
+import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
 import { Browser, PHONE } from "@earendil-works/pi-roam/v1/testing";
 import { closes, lists, openRoam, opens, type Roam } from "./chat.ts";
 
@@ -192,6 +193,41 @@ describe("what stays", () => {
 
 		await chat.show();
 		await page.wait(`${tabs("Bracket")}.length === 1`);
+	});
+});
+
+describe("a page that comes later", () => {
+	it("GIVEN a page that shows the chat without this plugin's half WHEN the agent asks THEN it is told to have the page reloaded", async () => {
+		const chat = await roam.chat([lists]);
+		await page.open("about:blank");
+		const { server, as } = roam.page;
+		const oldPage = await server.client(as, context);
+
+		const answer = await oldPage.root(async (ctx) => {
+			await until((await ctx.get(SessionPresence, { session: chat.session })).count, (count) => count === 1, ctx);
+			return chat.next();
+		}, context);
+
+		assert.deepEqual(answer, {
+			tabs: [],
+			note: "1 page shows this chat but can't list or close its tabs yet. Ask the person to reload the page.",
+		});
+	});
+
+	it("GIVEN the agent asked while no page showed the chat WHEN the person opens it and the agent asks again THEN it gets their tabs", async () => {
+		const chat = await roam.chat([lists, opens("Bracket"), lists, closes("Bracket")]);
+		await page.open("about:blank");
+		await chat.next();
+		await chat.show();
+		await chat.next();
+		await page.wait(`${tabs("Bracket")}.length === 1`);
+
+		assert.deepEqual(await chat.next(), { tabs: [{ id: "Bracket", name: "Bracket", inFront: true }] });
+		assert.deepEqual(await chat.next(), {
+			closed: [{ id: "Bracket", name: "Bracket" }],
+			kept: [],
+			stillOpen: [],
+		});
 	});
 });
 
