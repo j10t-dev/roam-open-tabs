@@ -45,6 +45,8 @@ const ROOT = fileURLToPath(new URL("../", import.meta.url));
 export type Step =
 	| { readonly does: "open"; readonly names: readonly string[] }
 	| { readonly does: "list" }
+	/** Takes back the question it raised last. */
+	| { readonly does: "withdraw" }
 	| ({ readonly does: "arrange" } & Arranging)
 	| {
 			readonly does: "say";
@@ -63,6 +65,7 @@ export type Arranging = {
 
 /** Roam's own open, as every agent has it. */
 export const roamOpens = (...names: string[]): Step => ({ does: "open", names });
+export const withdraws: Step = { does: "withdraw" };
 export const lists: Step = { does: "list" };
 /** Works on the documents `names` and answers `answers`, without a word or call about tabs. */
 export const says = (names: readonly string[], ...answers: string[]): Step => ({ does: "say", names, answers });
@@ -71,7 +74,14 @@ export const arranges = (asked: Arranging): Step => ({ does: "arrange", ...asked
 export type Roam = {
 	readonly page: OpenedPage;
 	/** A chat whose agent takes `steps`, with a document for each name in them, and the tools on unless told otherwise. */
-	chat(steps: readonly Step[], options?: { readonly toolsOn?: boolean; readonly alone?: boolean }): Promise<Chat>;
+	chat(
+		steps: readonly Step[],
+		options?: {
+			readonly toolsOn?: boolean;
+			readonly alone?: boolean;
+			readonly ids?: Readonly<Record<string, string>>;
+		},
+	): Promise<Chat>;
 	/** Installs the plugin while Roam runs and pages are open, and switches the tools on in `chat`. */
 	install(chat: Chat): Promise<void>;
 	/** Stops Roam and starts it again on what it stored; answers how to open one of its paths on the page then. */
@@ -131,7 +141,8 @@ export async function openRoam(ownServer?: string, { without = false } = {}): Pr
 			await browser.evaluate(`localStorage.setItem(${JSON.stringify(SIGN_IN_STORAGE)}, ${JSON.stringify(token)})`);
 			return (path) => browser.open(`${origin}${path}`);
 		},
-		chat: (steps, { toolsOn = true, alone = false } = {}) => newChat(page, steps, { toolsOn, alone }),
+		chat: (steps, { toolsOn = true, alone = false, ids: known = {} } = {}) =>
+			newChat(page, steps, { toolsOn, alone, known }),
 		async close() {
 			await page.close(context);
 			await restarted?.close(context);
@@ -142,7 +153,11 @@ export async function openRoam(ownServer?: string, { without = false } = {}): Pr
 async function newChat(
 	page: OpenedPage,
 	steps: readonly Step[],
-	{ toolsOn, alone }: { readonly toolsOn: boolean; readonly alone: boolean },
+	{
+		toolsOn,
+		alone,
+		known,
+	}: { readonly toolsOn: boolean; readonly alone: boolean; readonly known: Readonly<Record<string, string>> },
 ): Promise<Chat> {
 	const { server, as, browser } = page;
 	const by = { kind: "person", person: as.person } as const;
@@ -150,8 +165,9 @@ async function newChat(
 	const { pi, documents } = await server.host.root(async (ctx) => {
 		const things = await ctx.get(Things, {});
 		const pi = await things.pi({}, ctx);
-		const documents = new Map<string, string>();
+		const documents = new Map<string, string>(Object.entries(known));
 		for (const name of names) {
+			if (documents.has(name)) continue;
 			const made = await makeThing(things, DocumentKind, { workspace: pi, name, input: {}, by }, ctx);
 			documents.set(name, made.thing);
 		}
@@ -235,6 +251,8 @@ function codeOf(step: Step, id: (name: string) => string): string {
 							`await tools.pi__things__workspace__ask({ question: ${JSON.stringify(`${step.asks}\npicture: ${id(step.names.at(-1)!)}`)}, choices: ["Yes", "No"] });`,
 						]),
 			].join("\n");
+		case "withdraw":
+			return "const { rows } = await tools.pi__things__workspace__requests({}); await tools.pi__things__workspace__withdraw({ request: rows[0].request });";
 		case "list":
 			return "return JSON.stringify(await tools.j10t__open_tabs__tools__list({}));";
 		case "arrange": {
@@ -251,6 +269,7 @@ function namesIn(step: Step): readonly string[] {
 		case "say":
 			return step.names;
 		case "list":
+		case "withdraw":
 			return [];
 		case "arrange":
 			return [...(step.open ?? []), ...(step.close ?? []), ...(step.front === undefined ? [] : [step.front])];

@@ -9,6 +9,7 @@ import {
 	nullable,
 	obj,
 	oneOf,
+	type RequestId,
 	Server,
 	SessionId,
 	type Static,
@@ -55,13 +56,16 @@ export const PageView = obj({
 });
 export type PageView = Static<typeof PageView>;
 
+/** A question an agent raised with people. */
+export const Question = str<RequestId>();
+
 /** Something an answer named: a tab to press, or in words why there is none. */
 export const Named = obj({ id: TabId, name: str(), trouble: nullable(str()) });
 export type Named = Static<typeof Named>;
 
 /** A chat's arrangement as its own agents hold it. */
 export const Chat = openTabsPlugin.remote("arrangement", {
-	version: 3,
+	version: 4,
 	params: { session: SessionId },
 	hostAddress: () => Server(),
 	admission: obj({}),
@@ -71,6 +75,8 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 		change: method(Change),
 		/** Keeps what `answer` named, for the row under it. */
 		keepNamed: method(obj({ answer: str(), named: arr(Named) })),
+		/** Keeps what `question` shows: once it is settled, those tabs go, beside whatever chat they are. */
+		asked: method(obj({ question: Question, shows: arr(TabId) })),
 		/** What is open beside other chats, by name: what an answer may speak of besides its own chat's things. */
 		elsewhere: method(obj({}), arr(obj({ id: TabId, name: str() }))),
 		/** Makes `change` and waits for the pages that have the chat open to follow; an empty one only looks. */
@@ -92,7 +98,7 @@ export const Chat = openTabsPlugin.remote("arrangement", {
 export const ChatPage = openTabsPlugin.remote(
 	"arrangement-page",
 	{
-		version: 3,
+		version: 4,
 		params: { session: SessionId, page: str() },
 		hostAddress: () => Server(),
 		admission: obj({}),

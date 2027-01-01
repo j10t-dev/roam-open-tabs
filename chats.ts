@@ -32,9 +32,11 @@ import {
 import { callerKey, SessionAccess } from "@earendil-works/pi-roam/v1/server";
 import { SessionRemoved } from "@earendil-works/pi-roam/v1/server/sessions";
 import { SessionPresence } from "@earendil-works/pi-roam/v1/sessions";
-import { Arrangement, Change, changed, TabId, UNKNOWN } from "./arrangement.ts";
-import { Chat, ChatPage, Named, NamedInChat, PageView, type Stays } from "./contract.ts";
+import { Arrangement, Change, changed, TabId, UNKNOWN, withoutShown } from "./arrangement.ts";
+import { Chat, ChatPage, Named, NamedInChat, PageView, Question, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
+import { Questions, serveQuestions } from "./questions.ts";
+import { withOneYourMove } from "./your-move.ts";
 
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
 const WAIT_MS = 3000;
@@ -79,8 +81,22 @@ export const ArrangementsV3 = evolveTable(ArrangementsV2, (table) =>
 	table.json("arrangement", json(ArrangementV3, { version: 3, migrate: toV3 })),
 );
 
-const Arrangements = evolveTable(ArrangementsV3, (table) =>
-	table.json("arrangement", json(Arrangement, { version: 4, migrate: toV3 })),
+/** Version 4 didn't know which tabs a person had touched. */
+const ArrangementV4 = obj({
+	revision: int({ min: 0 }),
+	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
+	front: nullable(str({ min: 1 })),
+	frontBy: oneOf("agent", "person", "itself"),
+	closed: arr(str({ min: 1 })),
+	dismissed: arr(str({ min: 1 })),
+});
+
+export const ArrangementsV4 = evolveTable(ArrangementsV3, (table) =>
+	table.json("arrangement", json(ArrangementV4, { version: 4, migrate: toV3 })),
+);
+
+const Arrangements = evolveTable(ArrangementsV4, (table) =>
+	table.json("arrangement", json(Arrangement, { version: 5, migrate: toV3 })),
 );
 
 /** Who chose the front one before version 3 isn't known: it stays where it is, as if the person had. */
@@ -106,8 +122,19 @@ const ANSWERS_MAX = 200;
 /** How many chats' tabs are looked through for a name. */
 const CHATS_MAX = 500;
 
+/** What each open question shows. */
+const Asked = openTabsPlugin.table("asked", {
+	version: 1,
+	columns: { question: Question, session: SessionId, shows: json(arr(TabId), { version: 1 }) },
+	key: ["question"],
+	indexes: { by_session: ["session"] },
+});
+/** How many open questions are followed. */
+const QUESTIONS_MAX = 500;
+
 const Row = obj({ session: SessionId, arrangement: Arrangement });
 const OfChat = obj({ session: SessionId });
+const AskedRow = obj({ question: Question, session: SessionId, shows: arr(TabId) });
 const AnswerRow = obj({ answer: str(), named: arr(Named) });
 
 /** The stored arrangements. It asks nobody who they are: `Chat` and `ChatPage` admit whoever changes one. */
@@ -124,6 +151,10 @@ export const ArrangementStore = openTabsPlugin.local("store", {
 			obj({ session: SessionId, change: Change, isWatched: bool() }),
 			obj({ before: Arrangement, after: Arrangement }),
 		),
+		asked: queries(AskedRow, { all: obj({}) }),
+		keepAsked: method(AskedRow),
+		/** `question` is over: closes what it showed, where nobody touched it and no other open question shows it. */
+		settle: method(obj({ question: Question })),
 		forget: method(OfChat),
 	},
 });
@@ -140,6 +171,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 	host.serve(ArrangementStore, (_params, self) => {
 		const table = self.table(Arrangements);
 		const answers = self.table(Answers);
+		const asked = self.table(Asked);
 		const update = (
 			session: SessionId,
 			next: (before: Arrangement) => Arrangement,
@@ -188,10 +220,44 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 						.filter((chat) => chat.session !== session)
 						.flatMap(({ arrangement }) => arrangement.tabs.map(({ id, name }) => ({ id, name })));
 				}, ctx),
+			asked: self.queries(
+				asked,
+				{ map: (row) => row, reads: ["question", "session", "shows"] },
+				{ all: (_all: object) => query(Asked).orderBy((row) => row.question, "desc") },
+			),
+			keepAsked: (row, ctx) =>
+				self.tx((tx) => {
+					tx.put(asked, row);
+					return null;
+				}, ctx),
+			settle: ({ question }, ctx) =>
+				self.tx(async (tx) => {
+					const over = await tx.get(asked, { question });
+					if (over === undefined) return null;
+					tx.delete(asked, { question });
+					const all = await tx.page(
+						asked,
+						query(Asked).orderBy((row) => row.question, "desc"),
+						QUESTIONS_MAX,
+					);
+					const others = all.items.filter((each) => each.question !== question).flatMap(({ shows }) => shows);
+					const shown = over.shows.filter((id) => !others.includes(id));
+					const chats = await tx.page(
+						table,
+						query(Arrangements).orderBy((row) => row.session, "desc"),
+						CHATS_MAX,
+					);
+					for (const { session, arrangement } of chats.items) {
+						const after = withoutShown(arrangement, shown);
+						if (after !== arrangement) tx.put(table, { session, arrangement: after });
+					}
+					return null;
+				}, ctx),
 			forget: ({ session }, ctx) =>
 				self.tx((tx) => {
 					tx.delete(table, { session });
 					tx.deleteWhere(answers, (row) => eq(row.session, session));
+					tx.deleteWhere(asked, (row) => eq(row.session, session));
 					return null;
 				}, ctx),
 		};
@@ -201,6 +267,7 @@ export function serveStore(host: FacetHost<PiRoamPrincipal>): void {
 /** Serves each chat's arrangement to its agent (`Chat`) and its pages (`ChatPage`) on `host`. */
 export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 	serveStore(host);
+	serveQuestions(host);
 
 	host.serve(ShownViews, (_params, self) => {
 		const byPage = self.writable<Readonly<Record<string, PageView>>>({});
@@ -221,6 +288,7 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 		Chat,
 		({ session }, _principal, _admitted, self) => {
 			const store = self.get(ArrangementStore, {});
+			self.get(Questions, {});
 			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
 			const pages = self.derive([host.references(ChatPage), self.get(ShownViews, {}).byPage], ([held, byPage]) =>
 				held.filter(({ params }) => params.session === session).map(({ params }) => byPage[params.page]),
@@ -232,14 +300,17 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 			);
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
-				change: async (change, ctx) => {
+				change: async (asked, ctx) => {
+					const change = await withOneYourMove(asked, arrangementIn(stored.value), session, ctx);
 					await store.change({ session, change, isWatched: open.value > 0 }, ctx);
 					return null;
 				},
 				keepNamed: async (kept, ctx) => store.keepNamed({ session, ...kept }, ctx),
+				asked: (shown, ctx) => store.keepAsked({ session, ...shown }, ctx),
 				elsewhere: (_nothing, ctx) => store.elsewhere({ session }, ctx),
-				arrange: async (change, ctx) => {
+				arrange: async (asked, ctx) => {
 					const now = arrangementIn(stored.value);
+					const change = isLook(asked) ? asked : await withOneYourMove(asked, now, session, ctx);
 					const kept = (change.close ?? []).flatMap((id): { id: string; why: Stays }[] => {
 						const tab = now.tabs.find((each) => each.id === id);
 						if (tab === undefined) return [{ id, why: "not-open" }];
@@ -249,8 +320,8 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 					const close = (change.close ?? []).filter(
 						(id) => !kept.some((each) => each.id === id && each.why === "opened-by-person"),
 					);
-					const isLook = change.open === undefined && close.length === 0 && typeof change.front !== "string";
-					const { before, after } = isLook
+					const looks = isLook({ ...change, close });
+					const { before, after } = looks
 						? { before: now, after: now }
 						: await store.change({ session, change: { ...change, close }, isWatched: open.value > 0 }, ctx);
 					const followed = (view: PageView | undefined): view is PageView =>
@@ -288,13 +359,16 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 		ChatPage,
 		({ session, page }, _principal, _admitted, self) => {
 			const store = self.get(ArrangementStore, {});
+			self.get(Questions, {});
 			const stored = self.liveQuery(store.of.chat, { session }, { first: 1 });
 			const shown = self.get(ShownViews, {});
 			return {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
 				isTold: self.derive([shown.byPage], ([byPage]) => Object.hasOwn(byPage, page)),
-				change: async (change, ctx) =>
-					(await store.change({ session, change, isWatched: true }, ctx)).after.revision,
+				change: async (asked, ctx) => {
+					const change = await withOneYourMove(asked, arrangementIn(stored.value), session, ctx);
+					return (await store.change({ session, change, isWatched: true }, ctx)).after.revision;
+				},
 				show: (view, ctx) => shown.show({ page, view }, ctx),
 			};
 		},
@@ -336,4 +410,9 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 
 function arrangementIn({ rows }: { readonly rows: readonly { readonly arrangement: Arrangement }[] }): Arrangement {
 	return rows[0]?.arrangement ?? UNKNOWN;
+}
+
+/** Whether an agent only asks how it is. */
+function isLook({ open, close = [], front }: Change): boolean {
+	return open === undefined && close.length === 0 && typeof front !== "string";
 }

@@ -8,6 +8,7 @@ import {
 	type Ctx,
 	type KindName,
 	type PiRoamPrincipal,
+	type RequestId,
 	type SessionId,
 	type ThingId,
 	ThingsList,
@@ -16,11 +17,12 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { chord, type GenerationHooks, type ToolHooks } from "@earendil-works/pi-roam/v1/worker";
-import { isThere, thingOf } from "./arrange.ts";
 import type { Tab } from "./arrangement.ts";
 import { Chat, type Named } from "./contract.ts";
 import { type Nameable, namedIn, picturesIn, saysItIsOpen } from "./named.ts";
 import { lookedAtFiles } from "./named-files.ts";
+import { isThere, thingOf } from "./things.ts";
+import { YOUR_MOVE } from "./your-move.ts";
 
 /** The kinds a person looks at. Others, such as instructions or a set of tools, open as settings nobody asked for. */
 const LOOKED_AT: readonly string[] = [
@@ -29,8 +31,6 @@ const LOOKED_AT: readonly string[] = [
 	"pi.canvas.board",
 	"j10t.viewer-3d.view",
 ];
-/** Your move is opened from its button as a view of its own, and only ever is that one tab. */
-const YOUR_MOVE = { kind: "j10t.your-move.list" as KindName, tab: "side:j10t.your-move.list-pane" };
 
 const ASK = agentTool(Workspace.name, "ask");
 /** How many tabs one answer opens. */
@@ -53,7 +53,9 @@ export class AnswerTabs {
 	readonly #location: (context: Context) => Promise<Location | undefined>;
 	readonly #touched = new Map<string, "used" | "closed">();
 	#pictures: readonly string[] = [];
-	#hasAsked = false;
+	#questions: readonly RequestId[] = [];
+	/** What the run opened by its own calls. */
+	#opened: readonly string[] = [];
 	#hasOpened = false;
 	#wasSentBack = false;
 	#standing: { readonly answer: string; readonly spoken: readonly Spoken[] } | undefined;
@@ -77,9 +79,13 @@ export class AnswerTabs {
 		const made = idsIn(JSON.stringify(given ?? null));
 		for (const id of [...idsIn(args), ...(made.length <= ABOUT_MAX ? made : [])]) this.#touched.set(id, "used");
 		for (const id of idsIn(closed)) this.#touched.set(id, "closed");
-		if (/__(?:open|arrange|show)$/.test(call.name)) this.#hasOpened = true;
+		if (/__(?:open|arrange|show)$/.test(call.name)) {
+			this.#hasOpened = true;
+			this.#opened = [...this.#opened, ...idsIn(args).filter((id) => !idsIn(closed).includes(id))];
+		}
 		if (call.name !== ASK) return;
-		this.#hasAsked = true;
+		const question = raisedBy(result);
+		if (question !== undefined) this.#questions = [...this.#questions, question];
 		this.#pictures = [...this.#pictures, ...picturesIn(String(call.arguments.question ?? ""))];
 	}
 
@@ -108,20 +114,26 @@ export class AnswerTabs {
 	async ended(hasAnswered: boolean, context: Context): Promise<void> {
 		const standing = hasAnswered ? this.#standing : undefined;
 		this.#touched.clear();
+		const questions = this.#questions;
+		const shown = [...this.#pictures, ...this.#opened];
 		this.#pictures = [];
-		this.#hasAsked = false;
+		this.#questions = [];
+		this.#opened = [];
 		this.#hasOpened = false;
 		this.#wasSentBack = false;
 		this.#standing = undefined;
-		if (standing === undefined || standing.spoken.length === 0) return;
-		const open: Tab[] = standing.spoken
+		const spoken = standing?.spoken ?? [];
+		const open: Tab[] = spoken
 			.filter(({ kept }) => kept.trouble === null)
 			.slice(0, OPENS_MAX)
 			.map(({ kept, tab }) => ({ id: kept.id, name: tab, by: "agent" }));
 		await chord(
 			async (ctx) => {
 				const chat = await ctx.get(Chat, { session: this.#session });
-				await chat.keepNamed({ answer: standing.answer, named: standing.spoken.map(({ kept }) => kept) }, ctx);
+				const shows = [...new Set([...shown, ...open.map(({ id }) => id)])].filter((id) => id !== YOUR_MOVE.tab);
+				if (shows.length > 0) for (const question of questions) await chat.asked({ question, shows }, ctx);
+				if (standing === undefined || spoken.length === 0) return;
+				await chat.keepNamed({ answer: standing.answer, named: spoken.map(({ kept }) => kept) }, ctx);
 				if (open.length > 0) await chat.change({ open, front: open[0]?.id, by: "itself" }, ctx);
 			},
 			withAbortSignal(AbortSignal.timeout(LIMIT_MS), context),
@@ -180,7 +192,7 @@ export class AnswerTabs {
 		const chat = await ctx.get(Chat, { session: this.#session });
 		const [rows, moves, elsewhere] = await Promise.all([
 			rowsOf(this.#session, "" as KindName, "here", ctx),
-			this.#hasAsked ? rowsOf(this.#session, YOUR_MOVE.kind, "", ctx) : [],
+			this.#questions.length > 0 ? rowsOf(this.#session, YOUR_MOVE.kind, "", ctx) : [],
 			chat.elsewhere({}, ctx),
 		]);
 		// The surest first: what is known of a thing already stays.
@@ -224,6 +236,13 @@ const WITHOUT_NAME = "What this shows";
 /** The ids in the links of `text` to a thing's own page. */
 function linkedIn(text: string): readonly string[] {
 	return [...text.matchAll(/\/t\/([0-9a-f-]{36})\b/g)].flatMap(([, id]) => (id === undefined ? [] : [id]));
+}
+
+/** The question a call of `ASK` raised. */
+function raisedBy({ output, structuredOutput }: Result): RequestId | undefined {
+	const receipt = JSON.stringify(structuredOutput ?? output ?? null).replaceAll("\\", "");
+	// Cast: Roam's own tool answers with the id it gave the question.
+	return /"request"\s*:\s*"([^"]+)"/.exec(receipt)?.[1] as RequestId | undefined;
 }
 
 function idsIn(text: string): readonly string[] {

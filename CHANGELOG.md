@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.4.0]
+
+- The title of the tab in front is always in sight in its row: after an agent's change, a reload, a narrower panel, or a new tab beside it.
+- Your move is one tab, whether it is opened from its button, by its id or by an agent.
+- Once a question is over, the tabs it was shown with close, unless a person opened or touched them.
+
 ## [0.3.1]
 
 - What an answer names while nobody has the chat open waits in front for when they come, also where they had chosen another tab before they left.

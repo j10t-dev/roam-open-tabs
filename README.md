@@ -18,6 +18,8 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 
 - **What an answer names opens by itself.** A widget, document, board or 3D view that the agent calls by its name, a picture, PDF or page whose path it gives in backticks, the picture of a question it raised: each is a tab beside that chat when the answer is there, the first one in front, at most three. The agent calls nothing for it. Under the answer stands a button for each, which brings it to the front, also later.
 - **It never pushes anything away.** Where the person went to a tab, it stays in front and the new one waits beside it with a dot. What they closed by hand stays closed; the button opens it. In another chat nothing moves, and what was named waits in front for when they come.
+- **The tab in front can always be read.** Roam scrolls its row of tabs only for one picked from the row's menu. Here the row follows the tab in front, also when the panel gets narrower or a name gets longer.
+- **What a question showed goes when it is over.** Once it is answered, withdrawn or run out, the tabs it was shown with close beside every chat. One that a person opened, went to or scrolled in stays, and so does one that another open question shows.
 - **An answer can't claim what isn't so.** One that points to something that can't be opened, or says that something is open while nothing is, goes back to the agent once before it stands. If it keeps to it, the person reads under the answer that the thing can't be opened.
 - **Pages follow it.** A page that has the chat open changes at once. Any other does when it next opens the chat.
 - **No tab goes by itself.** A device closes a tab only when somebody closed it, in the chat or on another device. What a device brings that nobody closed is added. A view whose plugin is being updated keeps its tab.
@@ -31,6 +33,9 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 
 - Names are taken by sure signs only, because a wrong tab is worse than none: the thing was used in that run, belongs to the chat or is open beside another one, and the answer has its exact name or a link to it. So a thing called "the board" without its name isn't found, nor one from elsewhere that the run didn't touch and nobody has open.
 - Only answers given since this version have buttons. They stand under the answer: Roam has no way for a plugin to make a word in it pressable.
+- A tab shown without a question stays until somebody closes it: nothing says when it is done with.
+- Scrolling inside an HTML widget can't be seen, so it doesn't count as touching its tab. Clicking in it does.
+- Your move is known by name: opening it by its id beside a chat brings its list forward, as one tab. Another plugin that shows one thing as two kinds of tab would still have both.
 - A claim that something is open is known by common English wordings. Other languages and unusual wordings get through.
 - How wide the chat is, splits, and an order made by dragging stay each browser's own. Roam has no way for a plugin to read or set them.
 - On a device that didn't have a tab yet, the one in front stands last in the row.
@@ -39,7 +44,7 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - One chat has one arrangement: with several people in it, each moves the others' tabs too.
 - A page can't look inside an HTML widget. Text typed there counts only while the cursor is in it.
 - The page of someone who may only read a chat is left as it is. The agent is then told to have it reloaded, which doesn't help.
-- It wraps the layout Roam draws around a chat and the row under an answer, both by Roam's own tokens for them, and reads marks of Roam's page that aren't part of its plugin interface: `data-coding-session` and `data-coding-view` on a chat's screen and its views, the row of tabs (`data-pane-tab`) while another tab covers the chat, and a thing's pane being named `thing:<id>`. Run the tests after an update of Roam: they check this in a real page.
+- It wraps the layout Roam draws around a chat, each row of tabs and the row under an answer, all by Roam's own tokens for them, and reads marks of Roam's page that aren't part of its plugin interface: `data-coding-session` and `data-coding-view` on a chat's screen and its views, the row of tabs (`data-pane-tab`) while another tab covers the chat, and a thing's pane being named `thing:<id>`. Run the tests after an update of Roam: they check this in a real page.
 
 ## For agents
 

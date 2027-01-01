@@ -1,7 +1,7 @@
 // What a change does to what is open beside a chat.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { type Arrangement, type Change, changed, UNKNOWN } from "../arrangement.ts";
+import { type Arrangement, type Change, changed, UNKNOWN, withoutShown } from "../arrangement.ts";
 
 const OLD = { id: "old", name: "Old", by: "agent" } as const;
 const NEW = { id: "new", name: "New", by: "agent" } as const;
@@ -73,6 +73,24 @@ describe("changing what is open", () => {
 
 		const again = changed(closed, { by: "agent", open: [{ id: "elsewhere", name: "Elsewhere", by: "person" }] });
 		assert.deepEqual(again.closed, []);
+	});
+
+	describe("once a question is over", () => {
+		it("GIVEN tabs it showed WHEN nobody touched them THEN they go, and no other does", () => {
+			const after = withoutShown(SHOWN, ["new", "elsewhere"]);
+			assert.deepEqual(
+				[after.tabs.map(({ id }) => id), after.front, after.dismissed],
+				[["old", "notes"], "notes", []],
+			);
+			assert.equal(withoutShown(SHOWN, ["elsewhere"]), SHOWN);
+		});
+
+		it("GIVEN a tab the person went to, or opened WHEN it is over THEN it stays", () => {
+			const went = changed(SHOWN, { front: "new", by: "person" });
+			assert.equal(withoutShown(went, ["new"]), went);
+			const opened = changed(SHOWN, { open: [{ id: "mine", name: "Mine", by: "person" }], by: "person" });
+			assert.equal(withoutShown(opened, ["mine"]), opened);
+		});
 	});
 
 	describe("by itself", () => {

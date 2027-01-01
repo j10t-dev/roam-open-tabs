@@ -21,7 +21,14 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { changed } from "../arrangement.ts";
-import { ArrangementStore, ArrangementsV1, ArrangementsV2, ArrangementsV3, serveStore } from "../chats.ts";
+import {
+	ArrangementStore,
+	ArrangementsV1,
+	ArrangementsV2,
+	ArrangementsV3,
+	ArrangementsV4,
+	serveStore,
+} from "../chats.ts";
 import { openTabsPlugin } from "../plugin.ts";
 
 const SESSION = "01a2cf7f-3a81-7669-b659-f114063e179b" as SessionId;
@@ -34,8 +41,8 @@ const OldStore = openTabsPlugin.local("store", {
 	params: {},
 	members: { put: method(obj({ session: SessionId, arrangement: unknown() })) },
 });
-const older = { 1: ArrangementsV1, 2: ArrangementsV2, 3: ArrangementsV3 } as const;
-const oldFacet = (version: 1 | 2 | 3) =>
+const older = { 1: ArrangementsV1, 2: ArrangementsV2, 3: ArrangementsV3, 4: ArrangementsV4 } as const;
+const oldFacet = (version: 1 | 2 | 3 | 4) =>
 	defineFacet((host) => {
 		host.serve(OldStore, (_params, self) => {
 			const rows = self.table(older[version] as typeof ArrangementsV2);
@@ -57,6 +64,7 @@ for (const [version, kept, read] of [
 		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
 		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
 	],
+	[4, { frontBy: "itself", closed: [], dismissed: ["old"] }, { frontBy: "itself", closed: [], dismissed: ["old"] }],
 ] as const)
 	it(`GIVEN a chat that version ${version} stored WHEN it is read THEN all of it is there, and it can be changed`, async () => {
 		const folder = await mkdtemp(join(tmpdir(), "open-tabs-store-"));

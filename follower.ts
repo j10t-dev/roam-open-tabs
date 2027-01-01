@@ -15,6 +15,8 @@ export type Here = {
 	readonly visible: readonly string[];
 	/** A preview the person can see: a tab they opened with one press, which the next one replaces. No tab of the chat's. */
 	readonly preview?: string | undefined;
+	/** A tab the person has just scrolled in. */
+	readonly read?: string | undefined;
 	/** Whether the person is writing in tab `id`, or left something typed in it. */
 	isWrittenIn(id: string): boolean;
 };
@@ -95,9 +97,11 @@ export class Follower {
 			return;
 		}
 
-		if (here.at !== undefined && here.at === arrangement.front && arrangement.frontBy !== "person") {
-			// They have gone to what an agent put there: now it is theirs, and nothing covers it by itself.
-			this.#send({ front: here.at, by: "person" }, this.#known);
+		const theirs = [here.at, here.read].find((id) => id !== undefined && id === arrangement.front);
+		const isKnown = arrangement.tabs.some(({ id, touched }) => id === theirs && touched === true);
+		if (theirs !== undefined && !(isKnown && arrangement.frontBy === "person")) {
+			// They have gone to what an agent put there, or read on in it: now it is theirs, and nothing covers it by itself.
+			this.#send({ front: theirs, by: "person" }, this.#known);
 			return;
 		}
 

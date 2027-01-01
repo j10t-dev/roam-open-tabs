@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { type Browser, PHONE } from "@earendil-works/pi-roam/v1/testing";
-import { arranges, type Chat, openRoam, type Roam, says } from "./chat.ts";
+import { arranges, type Chat, openRoam, type Roam, says, withdraws } from "./chat.ts";
 
 let roam: Roam;
 let page: Browser;
@@ -145,6 +145,45 @@ describe("what an answer names", () => {
 	});
 });
 
+describe("once a question is over", () => {
+	const ask = { does: "say", names: ["Look board"], answers: ["I asked you."], asks: "Which one?" } as const;
+
+	it("GIVEN what it showed, in two chats WHEN nobody touched it THEN it goes from both, and nothing else does", async () => {
+		const other = await roam.chat([arranges({ open: ["Guide"] }), says([], "The Look board waits for you.")]);
+		const chat = await roam.chat([ask, withdraws]);
+		await chat.show();
+		await chat.next();
+		await page.settled(chat.view("Look board"));
+		await other.next();
+		await other.next();
+
+		await chat.next();
+
+		await page.wait(`${ALL_TABS}.length === 0`);
+		await other.show();
+		await page.settled(other.view("Guide"));
+		await pause();
+		assert.deepEqual(await tabNames(), ["Guide"]);
+	});
+
+	it("GIVEN what it showed WHEN the person went to it, or scrolled in it THEN it stays", async () => {
+		for (const touch of [pressTab, scrollIn]) {
+			const chat = await roam.chat([ask, withdraws]);
+			await chat.show();
+			await chat.next();
+			await page.settled(chat.view("Look board"));
+			await touch(chat, "Look board");
+			await pause();
+
+			await chat.next();
+			await pause();
+
+			assert.deepEqual(await tabNames(), ["Look board"], touch.name);
+			await page.leave();
+		}
+	});
+});
+
 describe("what an answer claims", () => {
 	it("GIVEN an answer that says something is open WHEN nothing is THEN the agent hears it before the answer stands", async () => {
 		const chat = await roam.chat([
@@ -204,4 +243,11 @@ function pause(): Promise<void> {
 async function pressTab(chat: Chat, name: string): Promise<void> {
 	await page.settled(chat.view(name));
 	await page.click(`[data-pane-tab="thing:${chat.id(name)}"] [role=tab]`);
+}
+
+async function scrollIn(chat: Chat, name: string): Promise<void> {
+	const view = `document.querySelector(${JSON.stringify(chat.view(name))})`;
+	await page.evaluate(
+		`void ${view}.querySelector("*").dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: 40 }))`,
+	);
 }

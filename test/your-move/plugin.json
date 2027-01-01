@@ -1,0 +1,8 @@
+{
+	"$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+	"name": "j10t.your-move",
+	"version": "0.1.0",
+	"title": "Your move",
+	"description": "Stands in for the plugin Your move: a list with a page of its own, and beside every chat.",
+	"requires": ["pi.coding", "pi.things", "pi.transcript"]
+}

@@ -1,12 +1,18 @@
 // What is open beside a chat: plain data and what a change makes of it. The server keeps one per chat; pages follow it.
 
-import { arr, int, nullable, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
+import { arr, bool, int, nullable, obj, oneOf, opt, type Static, str } from "@earendil-works/pi-roam/v1";
 
 /** A tab as agents name it: the id of the thing it shows, or the name of Roam's own view (a terminal, the browser). */
 export const TabId = str({ min: 1 });
 
 /** A tab, and who opened it. What a person opened no agent closes. */
-export const Tab = obj({ id: TabId, name: str(), by: oneOf("agent", "person") });
+export const Tab = obj({
+	id: TabId,
+	name: str(),
+	by: oneOf("agent", "person"),
+	/** Whether a person has gone to it or scrolled in it: then it stays when the question it was shown for is over. */
+	touched: opt(bool()),
+});
 export type Tab = Static<typeof Tab>;
 
 /** What is open, in the order it was opened, and which of them is in front. Each change is a revision further. */
@@ -68,14 +74,16 @@ export function changed(
 	const added = open.filter(
 		({ id }, at) => !left.some((tab) => tab.id === id) && open.findIndex((tab) => tab.id === id) === at,
 	);
-	const tabs = [...left, ...added];
-	const isOpen = (id: string | null | undefined): id is string => tabs.some((tab) => tab.id === id);
+	const known = [...left, ...added];
+	const isOpen = (id: string | null | undefined): id is string => known.some((tab) => tab.id === id);
 	// What opens by itself comes with the first named first; an agent's own list ends with what it wants seen.
 	const instead = by === "itself" ? open[0]?.id : open.at(-1)?.id;
 	const wanted = front === null ? undefined : [front, instead].find(isOpen);
 	const mayCover = by !== "itself" || !isWatched || before.frontBy !== "person" || !isOpen(before.front);
 	const chosen = mayCover ? wanted : undefined;
-	const next = [chosen, before.front, tabs.at(-1)?.id].find(isOpen) ?? null;
+	const next = [chosen, before.front, known.at(-1)?.id].find(isOpen) ?? null;
+	const touched = frontBy === "person" ? chosen : undefined;
+	const tabs = known.map((tab) => (tab.id === touched && tab.touched !== true ? { ...tab, touched: true } : tab));
 	const closed = remembered([...before.closed, ...close], isOpen);
 	const dismissed = remembered([...before.dismissed, ...(by === "person" ? close : [])], isOpen);
 	const keptBy = next === before.front ? before.frontBy : "agent";
@@ -90,11 +98,18 @@ export function changed(
 	const same =
 		added.length === 0 &&
 		left.length === before.tabs.length &&
+		tabs.every((tab, at) => tab === before.tabs[at]) &&
 		next === before.front &&
 		after.frontBy === before.frontBy &&
 		isSame(closed, before.closed) &&
 		isSame(dismissed, before.dismissed);
 	return same && before.revision > 0 ? before : after;
+}
+
+/** `before` once the question that showed `shown` is over: without those that an agent opened and nobody touched. */
+export function withoutShown(before: Arrangement, shown: readonly string[]): Arrangement {
+	const over = before.tabs.filter(({ id, by, touched }) => shown.includes(id) && by === "agent" && touched !== true);
+	return over.length === 0 ? before : changed(before, { close: over.map(({ id }) => id), by: "agent" });
 }
 
 function remembered(ids: readonly string[], isOpen: (id: string) => boolean): string[] {

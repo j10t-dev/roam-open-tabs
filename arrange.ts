@@ -4,19 +4,15 @@ import {
 	type Context,
 	type Ctx,
 	forbidden,
-	type KindName,
-	Locate,
-	NOT_ASKED,
 	type PiRoamPrincipal,
 	type SessionId,
 	type ThingId,
-	ThingPlace,
-	type WorkspaceId,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
 import { chord } from "@earendil-works/pi-roam/v1/worker";
 import type { Tab } from "./arrangement.ts";
 import { Chat } from "./contract.ts";
+import { thingOf } from "./things.ts";
 import type { Outcome } from "./words.ts";
 
 /** How long the server may take, its wait for the pages included. Past that the agent goes on without it. */
@@ -80,35 +76,9 @@ async function tabOf(thing: ThingId, session: SessionId, ctx: Ctx<PiRoamPrincipa
 	return { id: thing, name: found.name, by: "agent" };
 }
 
-/** `thing`'s name and kind as `session`'s agents see it; none where they can't reach it. */
-export async function thingOf(
-	thing: ThingId,
-	session: SessionId,
-	ctx: Ctx<PiRoamPrincipal>,
-): Promise<Found | undefined> {
-	const home = (await ctx.get(ThingPlace, { thing }).catch(() => undefined))?.workspace.value;
-	return (await seenFrom(session, thing, ctx)) ?? (home && (await seenFrom(home, thing, ctx)));
-}
-
-/** Whether there is a thing `thing` at all, also one the agents can't reach. */
-export async function isThere(thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<boolean> {
-	const place = await ctx.get(ThingPlace, { thing }).catch(() => undefined);
-	return typeof place?.workspace.value === "string";
-}
-
-type Found = { readonly name: string; readonly kind: KindName };
-
 /** What agents call `tab`: its thing's name as it is now, and no name of one they can't reach. */
 async function nameNow({ id, name }: Tab, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<string> {
 	if (id.startsWith("side:")) return name;
 	const thing = await tabOf(id as ThingId, session, ctx).catch(() => undefined);
 	return thing?.name ?? "something you can't reach";
-}
-
-/** `thing` as the agents see it from `workspace`; none where they aren't let in on it. */
-async function seenFrom(workspace: WorkspaceId, thing: ThingId, ctx: Ctx<PiRoamPrincipal>): Promise<Found | undefined> {
-	const found = await ctx.get(Locate, { ...NOT_ASKED, workspace, thing }).catch(() => undefined);
-	const at = found?.located.value;
-	if (at?.kind !== "ready" || (at.placement !== "here" && at.placement !== "above") || !at.row.letIn) return undefined;
-	return { name: at.row.name, kind: at.row.kind };
 }

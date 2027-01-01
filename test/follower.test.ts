@@ -6,6 +6,8 @@ import type { PageView } from "../contract.ts";
 import { Follower, type Here, type Page } from "../follower.ts";
 
 const tab = (id: string, by: "agent" | "person" = "agent") => ({ id, name: id, by });
+/** A tab the person opened by going to it. */
+const theirs = (id: string) => ({ ...tab(id, "person"), touched: true });
 const SHOWN: Arrangement = {
 	revision: 3,
 	tabs: [tab("guide"), tab("plate")],
@@ -144,7 +146,7 @@ describe("a page's first look at a chat", () => {
 
 		await page.settle();
 
-		assert.deepEqual(page.server.tabs.at(-1), tab("old", "person"));
+		assert.deepEqual(page.server.tabs.at(-1), theirs("old"));
 		assert.equal(page.front, "old");
 	});
 
@@ -209,7 +211,7 @@ describe("a page that follows", () => {
 		page.isCutOff = false;
 		await page.settle();
 
-		assert.deepEqual(page.server.tabs.at(-1), { id: "notes", name: "notes", by: "person" });
+		assert.deepEqual(page.server.tabs.at(-1), theirs("notes"));
 		page.server = changed(page.server, { by: "agent", close: ["guide"] });
 		await page.settle();
 		assert.deepEqual(page.tabs.map(({ id }) => id).sort(), ["notes", "plate"]);
@@ -227,7 +229,7 @@ describe("a page that follows", () => {
 
 		assert.deepEqual(
 			page.server.tabs.find(({ id }) => id === "side:list"),
-			tab("side:list", "person"),
+			theirs("side:list"),
 		);
 		assert.ok(page.tabs.some(({ id }) => id === "side:list"));
 	});

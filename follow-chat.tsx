@@ -64,6 +64,7 @@ function Following({ session, side, parts }: FollowingProps) {
 	// On the page's own reference: it is kept until a change is through, also when the person leaves the chat.
 	const { overlap } = useAction(held);
 	const host = useHost();
+	const read = useRef<string>(undefined);
 	const [step, again] = useReducer((count: number) => count + 1, 0);
 
 	const now = { server: held?.plain, side, parts, overlap };
@@ -112,6 +113,19 @@ function Following({ session, side, parts }: FollowingProps) {
 		} satisfies Page);
 	});
 
+	useEffect(() => {
+		const note = ({ target }: Event): void => {
+			const view = target instanceof Element ? target.closest("[data-coding-view]") : null;
+			if (view === null || frameOf(session)?.contains(view) !== true) return;
+			const id = idOf(view.getAttribute("data-coding-view") ?? "");
+			if (read.current === id) return;
+			read.current = id;
+			again();
+		};
+		document.addEventListener("wheel", note, { capture: true, passive: true });
+		return () => document.removeEventListener("wheel", note, { capture: true });
+	}, [session]);
+
 	// After each commit that changed something: what is on the page is what the person sees.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `step` asks for another look.
 	useEffect(() => {
@@ -119,7 +133,8 @@ function Following({ session, side, parts }: FollowingProps) {
 		const tabs = chatTabs(session);
 		if (arrangement === undefined || tabs === undefined) return;
 		try {
-			follower.step(arrangement, hereOf(session, tabs, phone, typed.current), isTold);
+			follower.step(arrangement, { ...hereOf(session, tabs, phone, typed.current), read: read.current }, isTold);
+			read.current = undefined;
 		} catch (error) {
 			// Thrown here it would take the whole chat off the page.
 			reportError("open-tabs: this page can't follow the chat's tabs", error);
