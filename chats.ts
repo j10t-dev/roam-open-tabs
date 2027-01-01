@@ -65,16 +65,28 @@ export const ArrangementsV2 = evolveTable(ArrangementsV1, (table) =>
 	table.json("arrangement", json(ArrangementV2, { version: 2, migrate: toV2 })),
 );
 
-const Arrangements = evolveTable(ArrangementsV2, (table) =>
-	table.json(
-		"arrangement",
-		json(Arrangement, {
-			version: 3,
-			// Who chose the front one isn't known: it stays where it is, as if the person had.
-			migrate: (stored) => ({ ...toV2(stored), frontBy: "person" as const, dismissed: [] }),
-		}),
-	),
+/** Version 3 knew no front one that came by itself. It ran only while 0.3.0 was being made. */
+const ArrangementV3 = obj({
+	revision: int({ min: 0 }),
+	tabs: arr(obj({ id: str({ min: 1 }), name: str(), by: oneOf("agent", "person") })),
+	front: nullable(str({ min: 1 })),
+	frontBy: oneOf("agent", "person"),
+	closed: arr(str({ min: 1 })),
+	dismissed: arr(str({ min: 1 })),
+});
+
+export const ArrangementsV3 = evolveTable(ArrangementsV2, (table) =>
+	table.json("arrangement", json(ArrangementV3, { version: 3, migrate: toV3 })),
 );
+
+const Arrangements = evolveTable(ArrangementsV3, (table) =>
+	table.json("arrangement", json(Arrangement, { version: 4, migrate: toV3 })),
+);
+
+/** Who chose the front one before version 3 isn't known: it stays where it is, as if the person had. */
+function toV3(stored: JsonValue): Static<typeof ArrangementV3> {
+	return { frontBy: "person", dismissed: [], ...toV2(stored) };
+}
 
 function toV2(stored: JsonValue): Static<typeof ArrangementV2> {
 	// Cast: version 1 or 2 stored it, checked against its schema.

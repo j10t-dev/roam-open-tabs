@@ -1,4 +1,4 @@
-// What version 1 of the stored arrangements wrote, as the code of today reads it.
+// What earlier versions of the stored arrangements wrote, as the code of today reads it.
 import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -21,7 +21,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { callerKey, openNodeSqliteDatabase } from "@earendil-works/pi-roam/v1/server";
 import { changed } from "../arrangement.ts";
-import { ArrangementStore, ArrangementsV1, ArrangementsV2, serveStore } from "../chats.ts";
+import { ArrangementStore, ArrangementsV1, ArrangementsV2, ArrangementsV3, serveStore } from "../chats.ts";
 import { openTabsPlugin } from "../plugin.ts";
 
 const SESSION = "01a2cf7f-3a81-7669-b659-f114063e179b" as SessionId;
@@ -34,8 +34,8 @@ const OldStore = openTabsPlugin.local("store", {
 	params: {},
 	members: { put: method(obj({ session: SessionId, arrangement: unknown() })) },
 });
-const older = { 1: ArrangementsV1, 2: ArrangementsV2 } as const;
-const oldFacet = (version: 1 | 2) =>
+const older = { 1: ArrangementsV1, 2: ArrangementsV2, 3: ArrangementsV3 } as const;
+const oldFacet = (version: 1 | 2 | 3) =>
 	defineFacet((host) => {
 		host.serve(OldStore, (_params, self) => {
 			const rows = self.table(older[version] as typeof ArrangementsV2);
@@ -49,9 +49,14 @@ const oldFacet = (version: 1 | 2) =>
 		});
 	});
 
-for (const [version, kept] of [
-	[1, { joined: true }],
-	[2, { closed: ["old"] }],
+for (const [version, kept, read] of [
+	[1, { joined: true }, { frontBy: "person", closed: [], dismissed: [] }],
+	[2, { closed: ["old"] }, { frontBy: "person", closed: ["old"], dismissed: [] }],
+	[
+		3,
+		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
+		{ frontBy: "agent", closed: ["old"], dismissed: ["old"] },
+	],
 ] as const)
 	it(`GIVEN a chat that version ${version} stored WHEN it is read THEN all of it is there, and it can be changed`, async () => {
 		const folder = await mkdtemp(join(tmpdir(), "open-tabs-store-"));
@@ -69,14 +74,7 @@ for (const [version, kept] of [
 					context,
 				);
 
-				assert.deepEqual(before, {
-					revision: 7,
-					tabs: [TRACKER, LIST],
-					front: "tracker",
-					frontBy: "person",
-					closed: version === 1 ? [] : ["old"],
-					dismissed: [],
-				});
+				assert.deepEqual(before, { revision: 7, tabs: [TRACKER, LIST], front: "tracker", ...read });
 				assert.deepEqual(after, changed(before, { close: ["tracker"], by: "agent" }));
 			});
 		} finally {
