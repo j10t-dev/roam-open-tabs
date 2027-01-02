@@ -19,18 +19,11 @@ import type { Location } from "@earendil-works/pi-roam/v1/harness";
 import { chord, type GenerationHooks, type ToolHooks } from "@earendil-works/pi-roam/v1/worker";
 import { staysClosed, type Tab } from "./arrangement.ts";
 import { Chat, type Named } from "./contract.ts";
+import { LOOKED_AT } from "./looked-at.ts";
 import { type Nameable, namedIn, picturesIn, saysItIsOpen } from "./named.ts";
 import { lookedAtFiles } from "./named-files.ts";
 import { isThere, thingOf } from "./things.ts";
 import { YOUR_MOVE } from "./your-move.ts";
-
-/** The kinds a person looks at. Others, such as instructions or a set of tools, open as settings nobody asked for. */
-const LOOKED_AT: readonly string[] = [
-	"pi.html-widgets.widget",
-	"pi.markdown-documents.document",
-	"pi.canvas.board",
-	"j10t.viewer-3d.view",
-];
 
 const ASK = agentTool(Workspace.name, "ask");
 /** How many tabs one answer opens. */

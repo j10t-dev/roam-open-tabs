@@ -19,6 +19,7 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - **What an answer names opens by itself.** A widget, document, board or 3D view that the agent calls by its name, a picture, PDF or page whose path it gives in backticks, the picture of a question it raised: each is a tab beside that chat when the answer is there, the first one in front, at most three. The agent calls nothing for it. Under the answer stands a button for each, which brings it to the front, also later.
 - **It never pushes anything away.** Where the person went to a tab, it stays in front and the new one waits beside it with a dot. What they closed by hand stays closed; the button opens it. In another chat nothing moves, and what was named waits in front for when they come.
 - **The tab in front can always be read.** Roam scrolls its row of tabs only for one picked from the row's menu. Here the row follows the tab in front, also when the panel gets narrower or a name gets longer.
+- **Search finds what was made in any chat.** Type a name in Roam's Search (Ctrl+K, or Search in the sidebar): widgets, documents, boards and 3D views of every chat are listed with the chat they belong to, the newest first among equals. Picking one opens that chat with the thing beside it. Roam itself lists only those of the place you are in.
 - **What a question showed goes when it is over.** Once it is answered, withdrawn or run out, the tabs it was shown with close beside every chat. One that a person opened, went to or scrolled in stays, and so does one that another open question shows.
 - **An answer can't claim what isn't so.** One that points to something that can't be opened, or says that something is open while nothing is, goes back to the agent once before it stands. If it keeps to it, the person reads under the answer that the thing can't be opened.
 - **Pages follow it.** A page that has the chat open changes at once. Any other does when it next opens the chat.
@@ -41,6 +42,7 @@ Roam itself keeps the tabs beside a chat in each browser, and an agent's `open` 
 - On a device that didn't have a tab yet, the one in front stands last in the row.
 - A terminal or the browser an agent opens while nobody is there isn't kept: Roam tells only open pages of those. An open file is kept, but shows only on the device where it was opened.
 - What a device had open before it first shows a chat with this plugin is added to the chat's tabs. Nobody knows who opened it, so the agent may close it. Closing a tab loses nothing, what it showed is still there.
+- Search lists things of other chats only for somebody with a role at the top of this Roam, such as its owner, and never those of archived chats. Files aren't things: to find a picture or a video, search the messages for its name.
 - One chat has one arrangement: with several people in it, each moves the others' tabs too.
 - A page can't look inside an HTML widget. Text typed there counts only while the cursor is in it.
 - The page of someone who may only read a chat is left as it is. The agent is then told to have it reloaded, which doesn't help.

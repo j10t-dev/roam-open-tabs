@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.5.0]
+
+- Search finds widgets, documents, boards and 3D views of every chat by their names, and opens them beside their chat.
+
 ## [0.4.0]
 
 - The title of the tab in front is always in sight in its row: after an agent's change, a reload, a narrower panel, or a new tab beside it.

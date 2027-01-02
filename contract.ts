@@ -17,6 +17,7 @@ import {
 } from "@earendil-works/pi-roam/v1";
 import { toolSwitches } from "@earendil-works/pi-roam/v1/harness";
 import { Arrangement, Change, Tab, TabId } from "./arrangement.ts";
+import { LOOKED_AT } from "./looked-at.ts";
 import { openTabsPlugin } from "./plugin.ts";
 
 /** `close` is the switch of `arrange`: it was there first, and a place keeps what it chose. */
@@ -124,4 +125,11 @@ export const NamedInChat = openTabsPlugin.remote("named", {
 	admission: obj({}),
 	/** The latest answers that named something, by the key Roam gives an answer's row. */
 	state: { answers: arr(obj({ answer: str(), named: arr(Named) })) },
+});
+
+/** What was made to be looked at in a place and everything below it, chats too, the newest first: Search goes by it. */
+export const MadeAnywhere = openTabsPlugin.selection("made-anywhere", {
+	kinds: LOOKED_AT.map((name) => ({ kind: "thing", name }) as const),
+	depth: "everything",
+	sort: [{ by: "madeAt", dir: "desc" }],
 });

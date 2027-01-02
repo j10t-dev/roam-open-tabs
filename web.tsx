@@ -6,6 +6,7 @@ import { switchesPage } from "@earendil-works/pi-roam/v1/web/harness";
 import { AnswerFoot, composerPart, SessionParts, sidePart } from "@earendil-works/pi-roam/v1/web/transcript";
 import { wrapLayout } from "./area-layout.tsx";
 import { OPEN_TABS_SWITCHES, OpenTabsToolsKind } from "./contract.ts";
+import { findAnywhere } from "./find-anywhere.tsx";
 import { FollowArrangement, TellTabs } from "./follow-chat.tsx";
 import { messages } from "./messages.ts";
 import { FootWithTabs } from "./named-row.tsx";
@@ -16,6 +17,7 @@ export default defineFacet((host, self) => {
 	self.contribute(Translations, messages.translations);
 	wrapLayout(host);
 	keepFrontTabsInSight(host);
+	findAnywhere(self);
 	// Neither draws anything. Roam keeps a side entry's commands beside the chat whatever tab is in front. On a phone it
 	// tells the tabs only inside the chat, where the row under the message box is the one slot it never folds away.
 	self.contribute(SessionParts, [
