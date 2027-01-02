@@ -18,6 +18,8 @@ export function useTypedFields(): RefObject<TypedFields> {
 		const note = (event: Event): void => {
 			const [field] = event.composedPath();
 			if (!(field instanceof HTMLTextAreaElement || field instanceof HTMLInputElement)) return;
+			// A box that is ticked says so here too, and always has a value.
+			if (!field.matches(TAKES_TEXT)) return;
 			for (const old of typed.current.keys()) if (!old.isConnected) typed.current.delete(old);
 			if (event.target instanceof Node) typed.current.set(field, event.target);
 		};

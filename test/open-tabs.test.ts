@@ -174,6 +174,20 @@ describe("while the chat is open", () => {
 		await inFront(chat, "Guide");
 	});
 
+	it("GIVEN a box ticked in a tab WHEN the agent opens another THEN that is in front: nobody is writing", async () => {
+		const chat = await roam.chat([arranges({ open: ["Form"] }), arranges({ open: ["Guide"] })]);
+		await chat.show();
+		await next(chat);
+		await page.settled(chat.view("Form"));
+		await page.evaluate(
+			`document.querySelector(${JSON.stringify(chat.view("Form"))}).prepend(Object.assign(document.createElement("input"), { id: "viewed", type: "checkbox" }))`,
+		);
+		await page.click("#viewed");
+		await page.click(MESSAGE_BOX);
+
+		assert.equal((await next(chat)).say, '"Guide" is in front on the page they have open now.');
+	});
+
 	it("GIVEN a laptop and a phone WHEN the agent arranges THEN both follow, and on the phone the chat stays", async () => {
 		const chat = await roam.chat([
 			arranges({ open: ["Guide", "Plate"] }),

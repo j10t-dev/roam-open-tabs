@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as context, type ThingId, type WorkspaceId } from "@
 import { DocumentKind } from "@earendil-works/pi-roam/v1/markdown-documents";
 import { makeThing, Things } from "@earendil-works/pi-roam/v1/server";
 import { type Browser, PHONE } from "@earendil-works/pi-roam/v1/testing";
-import { type Chat, lists, openRoam, type Roam } from "./chat.ts";
+import { arranges, type Chat, lists, openRoam, type Roam } from "./chat.ts";
 
 let roam: Roam;
 let page: Browser;
@@ -62,6 +62,29 @@ describe("Search", () => {
 		await page.settled(view(document));
 	});
 
+	it("GIVEN a document that is open in a chat left at another WHEN an agent has put a third in front since, and the first is picked THEN it stays in front", async () => {
+		const made = await roam.chat([arranges({ open: ["Guide"] })]);
+		const other = await roam.chat([lists]);
+		const document = await madeIn(made.session, "Flywheel chart");
+		const last = await madeIn(made.session, "Sprocket chart");
+		// Each from another chat: a chat's own things Search opens as pages of their own.
+		for (const [words, each] of [
+			["flywheel", document],
+			["sprocket", last],
+		] as const) {
+			await other.show();
+			await pick(words, each);
+			await pause();
+		}
+		await other.show();
+		await made.next();
+
+		await pick("flywheel", document);
+
+		await pause();
+		await page.settled(view(document));
+	});
+
 	it("GIVEN a document of the chat that is open WHEN its name is typed THEN it is listed once", async () => {
 		const chat = await roam.chat([lists]);
 		await madeIn(chat.session, "Gear ratio");
@@ -104,6 +127,15 @@ describe("Search", () => {
 
 /** The rows of Search that lead to a document. */
 const ROWS = `[...document.querySelectorAll("[data-command-menu] [data-command-row]")].filter((row) => row.querySelector("[data-command-hint]"))`;
+
+/** Picks the document that `words` find in Search. */
+async function pick(words: string, document: ThingId): Promise<void> {
+	await search(words);
+	await page.wait(`document.querySelector("[data-command-menu] [data-command-row]") !== null`);
+	await pause();
+	await page.enter();
+	await page.settled(view(document));
+}
 
 async function search(words: string): Promise<void> {
 	const ctrlK = { key: "k", code: "KeyK", windowsVirtualKeyCode: 75, modifiers: 2 };

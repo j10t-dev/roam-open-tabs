@@ -50,6 +50,11 @@ describe("what an answer names", () => {
 		assert.deepEqual(ids("Look board is closed.", { ...BOARD, known: "closed" }), []);
 	});
 
+	it("GIVEN a new thing called as the one the agent has just closed WHEN it is named THEN the new one is meant", () => {
+		const old = { ...BOARD, id: V1.id, known: "closed" } as const;
+		assert.deepEqual(ids("The new Look board is ready.", old, BOARD), [BOARD.id]);
+	});
+
 	it("GIVEN the answer's own heading WHEN a thing not worked on is called the same THEN it isn't named", () => {
 		const steps = { ...FAR, name: "Next steps" };
 		for (const heading of ["## Next steps\nPrint it.", "**Next steps:**\n- Print it.", "Next steps: print it."])

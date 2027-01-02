@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { after, afterEach, before, describe, it } from "node:test";
 import { type Browser, PHONE } from "@earendil-works/pi-roam/v1/testing";
-import { arranges, type Chat, openRoam, type Roam, says, withdraws } from "./chat.ts";
+import { arranges, type Chat, openRoam, type Roam, roamOpens, says, withdraws } from "./chat.ts";
 
 let roam: Roam;
 let page: Browser;
@@ -133,6 +133,23 @@ describe("what an answer names", () => {
 
 		await chat.show();
 		await page.wait(`${ALL_TABS}.join() === "Dock mock-up"`);
+	});
+
+	it("GIVEN a thing a person opened by hand beside another chat WHEN this one's answer names it THEN it opens here", async () => {
+		const chat = await roam.chat([says([], "The Crankshaft chart is ready.")]);
+		// Only to have the document: its agent is never spoken to.
+		const made = await roam.chat([roamOpens("Crankshaft chart")]);
+		await made.show();
+		const piece = JSON.stringify(`/-/~thing/${made.id("Crankshaft chart")}`);
+		await roam.page.open(await page.evaluate<string>(`location.pathname + ${piece} + location.search`));
+		await page.settled(made.view("Crankshaft chart"));
+		// It is told to the server a moment after it shows.
+		await new Promise((resolve) => setTimeout(resolve, 500));
+
+		await chat.show();
+		await chat.next();
+
+		await page.settled(made.view("Crankshaft chart"));
 	});
 
 	it("GIVEN a phone WHEN something is named THEN the chat stays, and the button shows it", async () => {

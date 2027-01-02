@@ -1,6 +1,6 @@
 // A page that has a chat open, following the chat's arrangement: what it shows, what people change there.
 
-import { int, nullable, reportError, type SessionId } from "@earendil-works/pi-roam/v1";
+import { int, nullable, reportError, type SessionId, str } from "@earendil-works/pi-roam/v1";
 import {
 	plugin,
 	slotOf,
@@ -36,6 +36,12 @@ const READ = ["arrangement", "isTold"] as const;
 const Seen = plugin(openTabsPlugin.name).pageSlot<number | null>("seen", {
 	initial: null,
 	stored: { version: 1, schema: nullable(int()) },
+});
+
+/** The tab the person was at then; empty at the chat. */
+const LeftAt = plugin(openTabsPlugin.name).pageSlot<string | null>("left-at", {
+	initial: null,
+	stored: { version: 1, schema: nullable(str()) },
 });
 
 /** Draws nothing: follows the arrangement while the chat's screen is on the page, whatever tab is in front. */
@@ -107,7 +113,14 @@ function Following({ session, side, parts }: FollowingProps) {
 				if (sent.kind !== "done") throw new Error("open-tabs: what the page shows didn't arrive");
 			},
 			seen: () => slotOf(host, Seen, session).read() ?? undefined,
-			saw: (revision) => void slotOf(host, Seen, session).set(revision),
+			leftAt: () => {
+				const at = slotOf(host, LeftAt, session).read();
+				return at === null ? undefined : at || null;
+			},
+			saw: (revision, at) => {
+				slotOf(host, Seen, session).set(revision);
+				slotOf(host, LeftAt, session).set(at ?? "");
+			},
 			again: (ms) => {
 				clearTimeout(timer.current);
 				timer.current = setTimeout(again, ms);

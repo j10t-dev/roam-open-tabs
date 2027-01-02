@@ -27,6 +27,7 @@ import {
 	SessionId,
 	type Static,
 	str,
+	type ThingId,
 	until,
 	withAbortSignal,
 } from "@earendil-works/pi-roam/v1";
@@ -37,6 +38,7 @@ import { Arrangement, Change, changed, TabId, UNKNOWN, withoutShown } from "./ar
 import { Chat, ChatPage, Named, NamedInChat, PageView, Question, type Stays } from "./contract.ts";
 import { openTabsPlugin } from "./plugin.ts";
 import { Questions, serveQuestions } from "./questions.ts";
+import { thingOf } from "./things.ts";
 import { withOneYourMove } from "./your-move.ts";
 
 /** How long a page may take to follow, asleep on a phone for one, before the agent is told that it didn't. */
@@ -357,7 +359,8 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 				arrangement: self.derive([stored], ([now]) => arrangementIn(now)),
 				isTold: self.derive([shown.byPage], ([byPage]) => Object.hasOwn(byPage, page)),
 				change: async (asked, ctx) => {
-					const change = await withOneYourMove(asked, arrangementIn(stored.value), session, ctx);
+					const named = await withNames(asked, session, ctx);
+					const change = await withOneYourMove(named, arrangementIn(stored.value), session, ctx);
 					return (await store.change({ session, change, isWatched: true }, ctx)).after.revision;
 				},
 				show: (view, ctx) => shown.show({ page, view }, ctx),
@@ -406,6 +409,16 @@ export function serveChats(host: FacetHost<PiRoamPrincipal>): void {
 
 function arrangementIn({ rows }: { readonly rows: readonly { readonly arrangement: Arrangement }[] }): Arrangement {
 	return rows[0]?.arrangement ?? UNKNOWN;
+}
+
+/** `change` with its things' own names: a page that has just opened one may still call it "Loading…". */
+async function withNames(change: Change, session: SessionId, ctx: Ctx<PiRoamPrincipal>): Promise<Change> {
+	if (change.open === undefined) return change;
+	const named = change.open.map(async (tab) => {
+		const thing = tab.id.startsWith("side:") ? undefined : await thingOf(tab.id as ThingId, session, ctx);
+		return thing === undefined ? tab : { ...tab, name: thing.name };
+	});
+	return { ...change, open: await Promise.all(named) };
 }
 
 /** Whether an agent only asks how it is. */

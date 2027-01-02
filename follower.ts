@@ -40,7 +40,9 @@ export type Page = {
 	again(ms: number): void;
 	/** The last revision this device showed. */
 	seen(): number | undefined;
-	saw(revision: number): void;
+	/** The tab the person was at then, `null` at the chat; `undefined` where that isn't known. */
+	leftAt(): string | null | undefined;
+	saw(revision: number, at: string | undefined): void;
 };
 
 /** How long what the follower did may take to show before the page is taken as it is. */
@@ -124,7 +126,7 @@ export class Follower {
 		}
 		this.#show(arrangement, here, came === "waits");
 		if (came === "waits") this.#page.again(LOOKS_AGAIN_MS);
-		else this.#page.saw(arrangement.revision);
+		else this.#page.saw(arrangement.revision, here.at);
 	}
 
 	/**
@@ -155,7 +157,10 @@ export class Follower {
 	/** What a page brings with it: every tab nobody closed, and the one a link led to. */
 	#firstChange({ tabs, front, revision, closed }: Arrangement, here: Here): Change | undefined {
 		const seen = this.#page.seen();
-		const isNews = seen !== undefined && revision > seen;
+		const leftAt = this.#page.leftAt();
+		// At another tab than they left: Search or a link led them there, whatever is new.
+		const isPicked = here.at !== undefined && leftAt !== undefined && here.at !== leftAt;
+		const isNews = seen !== undefined && revision > seen && !isPicked;
 		if (isNews) this.#cameMeanwhile = front;
 		const isNew = (id: string): boolean => !tabs.some((each) => each.id === id);
 		// Nobody knows who opened what was here before; the tab the person is at is theirs.

@@ -52,7 +52,7 @@ function withoutCode(answer: string): string {
 /** The one thing called `name`, the nearest first; none where several are as near, or the agent has just closed it. */
 function meantBy<T extends Nameable>(name: string, things: readonly T[]): T | undefined {
 	if (name.trim().length < 3) return undefined;
-	for (const known of ["closed", "used", "here", "elsewhere"] as const) {
+	for (const known of ["used", "closed", "here", "elsewhere"] as const) {
 		const called = things.filter((each) => each.name === name && each.known === known);
 		if (called.length > 0) return called.length === 1 && known !== "closed" ? called[0] : undefined;
 	}

@@ -29,6 +29,7 @@ class TestPage implements Page {
 	/** Views whose plugin isn't there now. */
 	away: string[] = [];
 	lastSeen: number | undefined = undefined;
+	lastAt: string | null | undefined = undefined;
 	isCutOff = false;
 	isTold = true;
 	server: Arrangement = UNKNOWN;
@@ -67,8 +68,10 @@ class TestPage implements Page {
 	takeUsed = (): readonly string[] => this.used.splice(0);
 	again = (): void => {};
 	seen = (): number | undefined => this.lastSeen;
-	saw = (revision: number): void => {
+	leftAt = (): string | null | undefined => this.lastAt;
+	saw = (revision: number, at: string | undefined): void => {
 		this.lastSeen = revision;
+		this.lastAt = at ?? null;
 	};
 
 	/** Lets it take every step there is. */
@@ -169,6 +172,42 @@ describe("a page's first look at a chat", () => {
 		page.lastSeen = 2;
 		page.tabs = ["guide", "plate"].map((id) => ({ id, name: id, unseen: false }));
 		page.press("guide");
+
+		await page.settle();
+
+		assert.equal(page.front, "plate");
+	});
+});
+
+describe("a tab the person picked in Search or by a link, in a chat with news", () => {
+	beforeEach(() => {
+		page.lastSeen = 2;
+		page.lastAt = null;
+	});
+
+	it("GIVEN its tab was closed since WHEN they come by it THEN it stays open and in front", async () => {
+		page.server = { ...SHOWN, closed: ["old"] };
+		page.press("old");
+
+		await page.settle();
+
+		assert.deepEqual([page.front, page.server.front, page.server.frontBy], ["old", "old", "person"]);
+	});
+
+	it("GIVEN another tab was put in front since WHEN they come by it THEN it stays in front", async () => {
+		page.server = SHOWN;
+		page.tabs = ["guide", "plate"].map((id) => ({ id, name: id, unseen: false }));
+		page.press("guide");
+
+		await page.settle();
+
+		assert.deepEqual([page.front, page.server.front], ["guide", "guide"]);
+	});
+
+	it("GIVEN they had left the chat at that very tab WHEN an agent has closed it since THEN it is gone", async () => {
+		page.lastAt = "old";
+		page.server = { ...SHOWN, closed: ["old"] };
+		page.press("old");
 
 		await page.settle();
 

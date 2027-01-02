@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.5.1]
+
+### Fixed
+
+- A thing picked in Search, or reached by a link, stays in front. Before, in a chat where an agent had changed the tabs since the last visit, it closed or went behind at once.
+- A box ticked in a tab no longer counts as writing in it: agents' tabs waited there until the page was loaded again.
+- A thing that a person opened by hand is found by its name when another chat's answer names it.
+- An answer that names a new thing opens it, also when the agent has just closed an older one of the same name.
+
 ## [0.5.0]
 
 - Search finds widgets, documents, boards and 3D views of every chat by their names, and opens them beside their chat.
